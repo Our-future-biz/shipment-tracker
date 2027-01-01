@@ -20,6 +20,7 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
 import { LinkedDiffersModal, type LinkedDiffers } from "@/components/coLoading/LinkedDiffersModal";
+import { ConfirmBookings, type JustLinked } from "./ConfirmBookings";
 import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
@@ -98,6 +99,8 @@ export function SailingShipmentsTab({
   const [settingStatus, setSettingStatus] = useState(false);
   // Just linked, and holding another vessel or date than the sailing: asked with old and new (Council Outlay 19, K1).
   const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
+  // Just linked: their booking confirmations are offered (Council Outlay 19, S4).
+  const [justLinked, setJustLinked] = useState<JustLinked | null>(null);
   const openBulk = (kind: "move" | "roll" | "remove") => {
     setBulkOpened(linked.filter((s) => ticked.includes(s.id)).map((s) => ({ id: s.id, jobNumber: s.jobNumber })));
     setBulk(kind);
@@ -392,6 +395,7 @@ export function SailingShipmentsTab({
           )}
         </div>
       )}
+      <ConfirmBookings linked={justLinked} onDone={() => setJustLinked(null)} />
       {/* Cargo left behind is still on a sailing that has left: its customers are not on "sailed", and it waits to be moved on. */}
       {leftBehind.length > 0 && (
         <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-700" role="status">
@@ -867,6 +871,7 @@ export function SailingShipmentsTab({
         onLink={async (ids, reason, loadState, said) => {
           const answer = await link.mutateAsync({ shipmentIds: ids, reason, loadState, shortReason: said?.reason, shortNote: said?.note });
           say(linkWords(answer, ids.length, name));
+          if (!stageHasLeft(sailing)) setJustLinked({ sailingId: sailing.id, sailingName: name, shipmentIds: ids });
           if (answer.differs?.length) setDiffering({ sailingId: sailing.id, sailingName: name, shipmentIds: answer.differs });
         }}
       />

@@ -60,6 +60,7 @@ const VALUES: Record<string, [label: string, read: (v: string) => string]> = {
   inland_weight: ["Inland weight", kg],
   transit_days: ["Days at sea", days],
   hub_days: ["Days to the hub", days],
+  deliver_to: ["Deliver cargo to", (v) => v.replace(/\s*\n\s*/g, ", ") || "none"],
   [HANDLING_AGENT_KIND]: ["Handling agent", plain],
   [COORDINATORS_KIND]: ["Coordinators", plain],
   [AGENT_MANIFEST_KIND]: ["The agent sees the whole box", (v) => (v === "true" ? "yes" : "no")],

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, Checkbox, Input, Select } from "antd";
 import { useCoLoadingSailings, useLinkToSailing, useSailingUtilization, useWaitingShipments } from "@/hooks/useCoLoadingServices";
 import { LinkedDiffersModal, type LinkedDiffers } from "@/components/coLoading/LinkedDiffersModal";
+import { ConfirmBookings, type JustLinked } from "./ConfirmBookings";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage } from "@/lib/api";
@@ -15,7 +16,7 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { boxCargoOf, cutoffWarning, fillWords, putFillWords, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
 import { waitingDays, waitingDaysWords, waitingTotalsWords } from "../_lib/waiting";
-import { closedWords, cutoffState, cutoffText, cutoffWords, linkNeedsReason, sailingsInOrder, sailingTitle, stageBehind } from "../_lib/sailings";
+import { closedWords, cutoffState, cutoffText, cutoffWords, linkNeedsReason, sailingsInOrder, sailingTitle, stageBehind, stageHasLeft } from "../_lib/sailings";
 
 // "Not on a sailing yet" on a service's page (Council Outlay 14, A5): the service's shipments that
 // are in no box, with what each would bring, to tick and put on one of the sailings still to come.
@@ -48,6 +49,8 @@ export function WaitingShipments({
   const [reason, setReason] = useState("");
   // Just put on a sailing, and holding another vessel or date than it: asked with old and new (Council Outlay 19, K1).
   const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
+  // Just put on a sailing: their booking confirmations are offered (Council Outlay 19, S4), also when nothing waits any more.
+  const [justLinked, setJustLinked] = useState<JustLinked | null>(null);
   // The soonest sailing is the one offered, a late one only when there is no other, until another is picked; one that left the list is forgotten.
   const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today) && !linkNeedsReason(s, today)) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
   const { box, isError: boxFailed } = useSailingUtilization(target?.id ?? "");
@@ -87,6 +90,7 @@ export function WaitingShipments({
       setReason("");
       message.success(`${picked.length === 1 ? picked[0]!.jobNumber : `${picked.length} shipments`} put on ${sailingTitle(target)}${filledWords(filled)}`);
       for (const note of notes ?? []) message.warning(note);
+      if (!stageHasLeft(target)) setJustLinked({ sailingId: target.id, sailingName: sailingTitle(target), shipmentIds: picked.map((s) => s.id) });
       setTicked([]);
       if (differs?.length) setDiffering({ sailingId: target.id, sailingName: sailingTitle(target), shipmentIds: differs });
     } catch (err) {
@@ -101,6 +105,7 @@ export function WaitingShipments({
         <p className={`${HINT} m-0`} role="status">
           No shipment of this service is waiting for a sailing.
         </p>
+        <ConfirmBookings linked={justLinked} onDone={() => setJustLinked(null)} />
         {differsAsk}
       </>
     );
@@ -117,6 +122,7 @@ export function WaitingShipments({
         </span>
       }
     >
+      <ConfirmBookings linked={justLinked} onDone={() => setJustLinked(null)} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-2.5">
         {coming.length === 0 && sailingsFailed ? (
           <span className="text-[13px] text-red-600" role="alert">

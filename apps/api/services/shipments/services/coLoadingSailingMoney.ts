@@ -24,7 +24,9 @@ import { coLoadingSailingRepository as repo, type LinkedCargo } from "../reposit
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { arrivalOf } from "../lib/coLoadingSettings";
-import { serviceFillers, type ServiceFillers } from "../lib/coLoadingFillers";
+import { serviceFillers, withOwnerAndCall, type ServiceFillers } from "../lib/coLoadingFillers";
+import { coLoadingFillerCallRepository as fillerCallRepo } from "../repositories/coLoadingFillerCall.repository";
+import { userNamesOf } from "../lib/userName";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { rolledRows, sailedRows } from "../lib/coLoadingNotices";
@@ -108,13 +110,21 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
     const shipments = [...cargo.values()].flat();
     const customerOf = new Map(shipments.map((s) => [s.id, s.customerId]));
-    const { names, companies } = await this.namesNow([...customerOf.values()], shipments.flatMap((s) => (s.customerId ? [] : [s.customer])), companyId);
-    return serviceFillers(
+    const { names, companies, owners } = await this.namesNow([...customerOf.values()], shipments.flatMap((s) => (s.customerId ? [] : [s.customer])), companyId);
+    const fillers = serviceFillers(
       rows.map((r) => ({ departureDate: r.departureDate, cutoffDate: r.cutoffDate, createdAt: r.createdAt, stage: r.stage, rows: declaredRows(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])).map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
       today(),
       names,
       companies,
     );
+    // A company only a name typed by hand led to was not asked for by its id: who looks after it is read now.
+    const [calls, more] = await Promise.all([fillerCallRepo.latestOf(serviceId, companyId), this.namesNow(fillers.customers.flatMap((c) => (c.customerId && !owners.has(c.customerId) ? [c.customerId] : [])), [], companyId)]);
+    const ownerNames = await userNamesOf(fillers.customers.map((c) => owners.get(c.customerId ?? "")?.userId ?? more.owners.get(c.customerId ?? "")?.userId));
+    const ownerOf = (customerId: string) => {
+      const owner = owners.get(customerId) ?? more.owners.get(customerId);
+      return (owner?.userId && ownerNames.get(owner.userId)) || owner?.email || "";
+    };
+    return withOwnerAndCall(fillers, ownerOf, calls);
   }
 
   /** The counted shipments of the sailings that may never have sailed: left by their date, not by their stage. A count, no money. */

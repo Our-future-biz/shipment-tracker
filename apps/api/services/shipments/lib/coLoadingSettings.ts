@@ -19,6 +19,12 @@ export const planningPctProblem = (pct: number): string | null =>
 export const INLAND_WEIGHT_MIN_KG = 1000;
 export const INLAND_WEIGHT_MAX_KG = 50000;
 
+/** The most characters of where cargo is delivered to. */
+export const DELIVER_TO_MAX = 500;
+/** "Deliver cargo to" as it is kept: no spaces at the ends of its lines, and no empty line at either end. */
+export const cleanDeliverTo = (text: string): string => text.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).join("\n").trim();
+export const deliverToProblem = (text: string): string | null => (text.length > DELIVER_TO_MAX ? `Keep "Deliver cargo to" to ${DELIVER_TO_MAX} characters.` : null);
+
 /** Why this inland weight cannot be saved, as a sentence; null when it can. null (no inland limit) always can. */
 export const inlandWeightProblem = (kg: number | null): string | null =>
   kg === null || (Number.isInteger(kg) && kg >= INLAND_WEIGHT_MIN_KG && kg <= INLAND_WEIGHT_MAX_KG)

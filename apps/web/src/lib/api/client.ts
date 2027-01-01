@@ -3877,6 +3877,9 @@ export namespace shipments {
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
             this.coLoadingServiceTrend = this.coLoadingServiceTrend.bind(this)
             this.coLoadingServiceFillers = this.coLoadingServiceFillers.bind(this)
+            this.coLoadingServiceFillerCalled = this.coLoadingServiceFillerCalled.bind(this)
+            this.coLoadingServiceDeliverTo = this.coLoadingServiceDeliverTo.bind(this)
+            this.coLoadingSailingMessages = this.coLoadingSailingMessages.bind(this)
             this.coLoadingServiceMonths = this.coLoadingServiceMonths.bind(this)
             this.coLoadingSailingScreening = this.coLoadingSailingScreening.bind(this)
             this.coLoadingSailingScreeningRecord = this.coLoadingSailingScreeningRecord.bind(this)
@@ -5162,6 +5165,22 @@ export namespace shipments {
         }
 
         /**
+         * Somebody called a customer of the service not seen for four weeks: kept beside their name until they book again, and in their Communication log.
+         */
+        public async coLoadingServiceFillerCalled(id: string, params: { customerId: string; note?: string }): Promise<interfaces.FillerCalled> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/fillers/called`, JSON.stringify(params))
+            return await resp.json() as interfaces.FillerCalled
+        }
+
+        /**
+         * A manager sets where customers bring their cargo for the service, as booking confirmations give it; "" takes it off.
+         */
+        public async coLoadingServiceDeliverTo(id: string, params: { deliverTo: string; expected?: string }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/deliver-to`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
+        }
+
+        /**
          * The service month by month (Owl Council 2, M4): boxes sailed, average fill, profit per box, rolled, customers told. Managers only.
          */
         public async coLoadingServiceMonths(id: string): Promise<interfaces.ServiceMonths> {
@@ -5296,9 +5315,17 @@ export namespace shipments {
         /**
          * Records that these shipments' customers were told, one customer notice on each shipment.
          */
-        public async coLoadingSailingNoticesRecord(id: string, params: { kind: string; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }): Promise<interfaces.SailingCustomerNotices> {
+        public async coLoadingSailingNoticesRecord(id: string, params: { kind: string; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[]; told?: { shipmentId: string; party: string; eta?: string }[] }): Promise<interfaces.SailingCustomerNotices> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/customer-notices`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingCustomerNotices
+        }
+
+        /**
+         * What the messages to the customers of these shipments are written from. Writes and sends nothing.
+         */
+        public async coLoadingSailingMessages(id: string, params: { kind: string; shipmentIds: string[] }): Promise<interfaces.SailingMessages> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/customer-messages`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingMessages
         }
 
         /**
@@ -22495,6 +22522,10 @@ export namespace interfaces {
          * same code, so the page says what the board says. Left out where it is not worked out, or could not be read.
          */
         notTold?: number
+        /**
+         * Bookings still to confirm to the customer before the cut-off. Left out when that could not be counted.
+         */
+        toConfirm?: number
 
         /**
          * On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it.
@@ -22608,6 +22639,10 @@ export namespace interfaces {
          * Days from the arrival at the port until the cargo is available at the hub; null while not known.
          */
         hubDays: number | null
+        /**
+         * Where customers bring their cargo; "" while nobody has set it. An older API leaves it out.
+         */
+        deliverTo?: string
 
         /**
          * The handling agent at the origin (import) or the destination (export): a company of the Customer Database; null for none.
@@ -22821,6 +22856,10 @@ export namespace interfaces {
         moved?: { what: "Departure" | "ETA"; told: string; now: string }[]
         toldWhat?: string
         /**
+         * For bookings: still to be confirmed to the customer, while cargo can come in.
+         */
+        due?: boolean
+        /**
          * Who told the customer, how ("email", "phone", "other") and when (ISO); null while nobody has.
          */
         told: { at: string; byName: string; channel: string } | null
@@ -22836,6 +22875,10 @@ export namespace interfaces {
         leftBehind?: SailingNoticeRow[]
         datesChanged?: SailingNoticeRow[]
         /**
+         * The shipments booked on it while it has not left; `told` is who confirmed the booking. An older API leaves it out.
+         */
+        booked?: SailingNoticeRow[]
+        /**
          * On a recording's answer: on how many shipments a notice was written; one told already gets no second one.
          */
         recorded?: number
@@ -22843,6 +22886,78 @@ export namespace interfaces {
          * On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did.
          */
         notLogged?: string[]
+    }
+
+    export interface MessageRecipient {
+        party: "customer" | "consignee"
+        /**
+         * The company in the Customer Database; null for a name typed by hand.
+         */
+        id: string | null
+        name: string
+        /**
+         * cs | en; null while not known.
+         */
+        language: string | null
+        /**
+         * The overseas agent it is told in place of, for a consignee.
+         */
+        agent?: string
+    }
+
+    export interface MessageContact {
+        name: string
+        /**
+         * "" when none is known.
+         */
+        email: string
+        /**
+         * The person named on the shipment, or the company's main contact.
+         */
+        from: "shipment" | "main"
+    }
+
+    /**
+     * A sailing as a message to customers gives it: its dates, and where its service takes the cargo in.
+     */
+    export interface MessageSailing extends CoLoadingSailingItem {
+        direction: string
+        deliverTo: string
+    }
+
+    /**
+     * What a shipment's message to its customer is written from.
+     */
+    export interface MessageShipment {
+        shipmentId: string
+        jobNumber: string
+        customerReference: string
+        recipient: MessageRecipient
+        contact: MessageContact | null
+        pol: string
+        pod: string
+        colli: number
+        weightKg: number
+        volumeCbm: number
+        actualDeparture: string | null
+        estimatedArrival: string | null
+        actualArrival: string | null
+        etaWarehouse: string | null
+        /**
+         * The sailing it is on now, one of `sailings`; null when it is on none.
+         */
+        sailingId: string | null
+        seen: { toldAt?: string; movedAt?: string }
+    }
+
+    export interface SailingMessages {
+        kind: string
+        sailings: MessageSailing[]
+        shipments: MessageShipment[]
+        /**
+         * False when the Customer Database could not be read: the languages and the contacts are then not known.
+         */
+        companiesRead: boolean
     }
 
     /**
@@ -41120,7 +41235,18 @@ export namespace interfaces {
             sailings: number
             lastDeparture: string
             notSeen: boolean
+            /** Who of us looks after the company, by name; "" for nobody. */
+            owner?: string
+            /** Who called it since its last sailing, while it is not seen. */
+            called?: { at: string; byName: string; note: string }
         }[]
+    }
+
+    /**
+     * What recording a call answers: the list as it is now, and whether the call reached the customer's Communication log.
+     */
+    export interface FillerCalled extends ServiceFillers {
+        logged: boolean
     }
 
     export interface MasterJobBoxFreeTime {

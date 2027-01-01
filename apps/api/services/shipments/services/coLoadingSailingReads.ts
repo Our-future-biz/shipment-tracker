@@ -11,7 +11,8 @@ import { coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoa
 import { boxFillOf, dangerousAboard } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
-import { sailingLate, stageHasLeft } from "../lib/coLoadingSailing";
+import { rightNow } from "../lib/coLoadingClock";
+import { cutoffPassed, sailingLate, stageHasLeft } from "../lib/coLoadingSailing";
 import { oddInBox, stageOfferOf } from "../lib/coLoadingSailing";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
@@ -20,7 +21,7 @@ import { type NamedCompany } from "../lib/coLoadingFillers";
 import { screeningNameKey } from "../../../lib/screening";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
-import { customerLists, NOTICE_KINDS_READ, notToldCount } from "../lib/coLoadingNotices";
+import { customerLists, NOTICE_KINDS_READ, notToldCount, toConfirmCount } from "../lib/coLoadingNotices";
 import { leftAsked, pageSailings } from "../lib/coLoadingServicePage";
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
@@ -98,22 +99,26 @@ export class CoLoadingSailingReads {
    * The names these companies have now, by id, and the companies whose name, now or before a rename, reads as one of these
    * names typed by hand; none while the Customer Database cannot be read (logged) - the shipments' own names stand then.
    */
-  protected async namesNow(customerIds: readonly (string | null)[], typedNames: readonly string[], companyId: string): Promise<{ names: Map<string, string>; companies: NamedCompany[] }> {
+  protected async namesNow(customerIds: readonly (string | null)[], typedNames: readonly string[], companyId: string): Promise<{ names: Map<string, string>; companies: NamedCompany[]; owners: Map<string, { email: string; userId: string | null }> }> {
     const ids = [...new Set(customerIds.filter((id): id is string => !!id))];
     const keys = [...new Set(typedNames.map(screeningNameKey))].filter((key) => key !== "");
     const names = new Map<string, string>();
     const companies: NamedCompany[] = [];
+    const owners = new Map<string, { email: string; userId: string | null }>();
     try {
       for (let i = 0; i < Math.max(ids.length, keys.length); i += NAMES_AT_ONCE) {
         const nameKeys = keys.slice(i, i + NAMES_AT_ONCE);
         const found = await customers._internalCustomerRefs({ customerIds: ids.slice(i, i + NAMES_AT_ONCE), ...(nameKeys.length > 0 ? { nameKeys } : {}) });
-        for (const c of found.customers) names.set(c.id, c.companyName);
+        for (const c of found.customers) {
+          names.set(c.id, c.companyName);
+          owners.set(c.id, { email: c.salesOwner ?? "", userId: c.salesOwnerUserId ?? null });
+        }
         companies.push(...(found.named ?? []));
       }
     } catch (err) {
       log.warn(err, "Co-Loading: the customers' names now could not be read", { companyId, customers: ids.length });
     }
-    return { names, companies };
+    return { names, companies, owners };
   }
 
   /**
@@ -190,11 +195,11 @@ export class CoLoadingSailingReads {
   async page(id: string, companyId: string): Promise<CoLoadingSailingItem> {
     const row = isUuid(id) ? await repo.get(id, companyId) : null;
     if (!row) throw APIError.notFound("Sailing not found");
-    const [toPutRight, service, costedContainers, notTold, cargo, planningPct] = await Promise.all([
+    const [toPutRight, service, costedContainers, telling, cargo, planningPct] = await Promise.all([
       toPutRightOf([row], companyId),
       this.serviceOrNone(row.serviceId, companyId),
       boxCostRepo.costedContainers(row.id, companyId),
-      this.notToldOf([row], companyId),
+      this.tellingOf([row], companyId),
       repo.boxShipments(row.id, companyId),
       coLoadingServiceService.planningVolumePct(companyId),
     ]);
@@ -202,7 +207,7 @@ export class CoLoadingSailingReads {
     const [inHub, checklists] = service && box ? await Promise.all([inHubOf([{ ...row, direction: service.direction, rows: box.rows }]), checklistsOf([{ id: row.id, direction: service.direction }], companyId)]) : [null, null];
     const arrival = await this.arrivalHeld(row, service, companyId);
     const offered = stageOfferOf(row.stage, arrival?.masterJobArrival?.actualArrival ?? null, await this.strippedAtHub(row, service), today());
-    return { ...toItem(row, service), costedContainers, ...arrival, ...(offered ? { stageOffered: offered } : {}), ...boardMarks(row.id, box, notTold, toPutRight), ...todayMarks(row.id, inHub, checklists), ...(service ? { direction: service.direction } : {}) };
+    return { ...toItem(row, service), costedContainers, ...arrival, ...(offered ? { stageOffered: offered } : {}), ...boardMarks(row.id, box, telling, toPutRight), ...todayMarks(row.id, inHub, checklists), ...(service ? { direction: service.direction } : {}) };
   }
 
   /** The arrival its Master Job holds, as the lists give it; none when it could not be read: the page then goes by the estimate. */
@@ -252,10 +257,10 @@ export class CoLoadingSailingReads {
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
     const all = [...coming, ...water];
     const serviceOf = (c: CoLoadingSailingRecord) => services.find((s) => s.id === c.serviceId);
-    const [toPutRight, cargo, notTold, screening, arrivals, booked, checklists, agentWaiting] = await Promise.all([
+    const [toPutRight, cargo, telling, screening, arrivals, booked, checklists, agentWaiting] = await Promise.all([
       toPutRightOf(all, companyId),
       repo.boxShipmentsOf(all.map((c) => c.id), companyId),
-      this.notToldOf(all, companyId),
+      this.tellingOf(all, companyId),
       this.screeningMarksOf(all, companyId),
       masterJobArrivalsOf(all, serviceOf, companyId),
       waitingInBoxes(all, companyId),
@@ -283,7 +288,7 @@ export class CoLoadingSailingReads {
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
           cancelled: box.notCounted,
           dangerous: box.rows.filter(dangerousAboard).length,
-          ...boardMarks(c.id, box, notTold, toPutRight),
+          ...boardMarks(c.id, box, telling, toPutRight),
           ...todayMarks(c.id, inHub, checklists),
           direction: service.direction,
           // Its parties not screened, and those that matched (Owl Council 2, C9); left out when the Customer Database did not answer.
@@ -320,23 +325,25 @@ export class CoLoadingSailingReads {
   }
 
   /**
-   * How many customers of each of these sailings are still to tell (Owl Council 2, S2): of the
+   * How many bookings of each are still to confirm (Council Outlay 19, S4), and how many customers of each of these sailings are still to tell (Owl Council 2, S2): of the
    * shipments rolled on from it, left behind by it or told dates that have moved and, once it has left, of those that sailed - worked out as each
    * sailing's own "Customers to tell" does, for all of them in a few reads. Null when it could not
    * be read: the board, and a sailing's own page, then show no such mark rather than a 0.
    */
-  private async notToldOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, number> | null> {
+  private async tellingOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { notTold: number; toConfirm: number }> | null> {
     if (sailings.length === 0) return new Map();
     try {
       const sailingIds = sailings.map((s) => s.id);
       const [links, changes] = await Promise.all([coLoadingLogRepository.noticeLinksOf(sailingIds, companyId), coLoadingLogRepository.departureChangesOf(sailingIds, companyId)]);
+      const now = rightNow();
       const notices = await shipmentCustomerNoticeRepository.ofKinds([...new Set(links.map((l) => l.shipmentId))], NOTICE_KINDS_READ, companyId);
       const told = notices.map((n) => ({ shipmentId: n.shipmentId, kind: n.kind, toldAt: n.createdAt, toldByName: "", channel: n.channel, etaPod: n.etaPod }));
       return new Map(
         sailings.map((s) => {
           const hasSailed = stageHasLeft(s.stage);
           const own = links.filter((l) => l.sailingId === s.id).map((l) => ({ ...l, movedTo: "" }));
-          return [s.id, notToldCount(customerLists(own, told, { departureDate: s.departureDate, hasSailed, changes: changes.filter((c) => c.sailingId === s.id) }, CANCELLED_STATUS), hasSailed)];
+          const lists = customerLists(own, told, { departureDate: s.departureDate, hasSailed, changes: changes.filter((c) => c.sailingId === s.id), cutoffPassed: cutoffPassed(s, now) }, CANCELLED_STATUS);
+          return [s.id, { notTold: notToldCount(lists, hasSailed), toConfirm: toConfirmCount(lists) }];
         }),
       );
     } catch (err) {

@@ -16,6 +16,9 @@ export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows
 export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled" | "leftBehind" | "datesChanged">): number =>
   (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length + toTell(n.leftBehind ?? []).length + toTell(n.datesChanged ?? []).length;
 
+/** How many bookings are still to confirm to the customer (Council Outlay 19, S4), as the board's `toConfirm` counts them. */
+export const bookingsToConfirm = (n: Pick<interfaces.SailingCustomerNotices, "booked">): number => (n.booked ?? []).filter((r) => r.due).length;
+
 /**
  * What a recording says of the notices that did not reach the customers' Communication log (COL-2785); null when all did.
  * The notices themselves stand, so nothing is recorded again: the entry is written there by hand.

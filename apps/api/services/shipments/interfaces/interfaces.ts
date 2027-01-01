@@ -2968,6 +2968,8 @@ export interface CoLoadingServiceItem {
   transitDays: number | null;
   /** Days from the arrival at the port until the cargo is available at the hub; null while not known. */
   hubDays: number | null;
+  /** Where customers bring their cargo, as a booking confirmation gives it; "" while nobody has set it. */
+  deliverTo: string;
   /** The handling agent at the origin (import) or the destination (export): a company of the Customer Database; null for none. */
   handlingAgentId: string | null;
   /** Our people who hear in the bell what that agent does and asks, by user id; empty: the managers do. */
@@ -3878,6 +3880,8 @@ export interface SailingNoticeRow {
   movedAt?: string;
   /** For changed dates (Council Outlay 19, S2): what moved since the customer was told, the day told and the day now (YYYY-MM-DD). `movedAt` is then when the departure was changed last. */
   moved?: { what: "Departure" | "ETA"; told: string; now: string }[];
+  /** For bookings: still to be confirmed to the customer, while cargo can come in. Not set for one moved here, nor one linked before confirmations were kept. */
+  due?: boolean;
   /** For changed dates told already: what was told, as recorded. */
   toldWhat?: string;
   /** Who told the customer, how ("email", "phone", "other") and when (ISO); null while nobody has. */
@@ -3896,10 +3900,72 @@ export interface SailingCustomerNotices {
   leftBehind: SailingNoticeRow[];
   /** The shipments on the sailing whose customer was told a departure or an ETA that has moved by 3 days or more since, by job number (S2). */
   datesChanged: SailingNoticeRow[];
+  /** The shipments booked on it while it has not left, by job number (S4): each one's `told` is who confirmed the booking. */
+  booked: SailingNoticeRow[];
   /** On a recording's answer: on how many shipments a notice was written; one told already gets no second one. */
   recorded?: number;
   /** On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did. */
   notLogged?: string[];
+}
+
+/** Who of a shipment a message is for: its customer, or the consignee where the customer is an overseas agent. */
+export type MessageParty = "customer" | "consignee";
+
+export interface MessageRecipient {
+  party: MessageParty;
+  /** The company in the Customer Database; null for a name typed by hand. */
+  id: string | null;
+  name: string;
+  /** The language the Customer Database has for it: cs | en; null while not known. */
+  language: string | null;
+  /** The overseas agent it is told in place of, for a consignee. */
+  agent?: string;
+}
+
+export interface MessageContact {
+  name: string;
+  /** "" when none is known. */
+  email: string;
+  /** The person named on the shipment, or the company's main contact. */
+  from: "shipment" | "main";
+}
+
+/** A sailing as a message to customers gives it: its dates, and where its service takes the cargo in. */
+export interface MessageSailing extends CoLoadingSailingItem {
+  /** import | export */
+  direction: string;
+  /** Where the cargo is delivered to; "" while the service does not say. */
+  deliverTo: string;
+}
+
+/** What a shipment's message to its customer is written from. No money. */
+export interface MessageShipment {
+  shipmentId: string;
+  jobNumber: string;
+  customerReference: string;
+  recipient: MessageRecipient;
+  contact: MessageContact | null;
+  pol: string;
+  pod: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  actualDeparture: string | null;
+  estimatedArrival: string | null;
+  actualArrival: string | null;
+  etaWarehouse: string | null;
+  /** The sailing it is on now, one of `sailings`; null when it is on none. */
+  sailingId: string | null;
+  /** What the list showed of it as this was read, to be sent with the recording. */
+  seen: { toldAt?: string; movedAt?: string };
+}
+
+export interface SailingMessages {
+  kind: string;
+  sailings: MessageSailing[];
+  shipments: MessageShipment[];
+  /** False when the Customer Database could not be read: the languages and the contacts are then not known. */
+  companiesRead: boolean;
 }
 
 /** A sailing's checklist, hand-over note and history (Council Outlay 14, C5). */
@@ -3964,6 +4030,8 @@ export interface CoLoadingSailingItem {
    * what the board says. Left out where it is not worked out, or could not be read.
    */
   notTold?: number;
+  /** Bookings still to confirm to the customer before the cut-off (Council Outlay 19, S4); left out when that could not be counted. */
+  toConfirm?: number;
   /** On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
   /**

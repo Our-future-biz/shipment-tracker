@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
-const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), saveWaitingFrom: vi.fn() }));
+const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), setDeliverTo: vi.fn(), setHandlingAgent: vi.fn(), saveWaitingFrom: vi.fn() }));
 const sailings = vi.hoisted(() => ({ trend: vi.fn(), months: vi.fn(), setInlandWeight: vi.fn(), savePlanningPct: vi.fn() }));
+const calls = vi.hoisted(() => ({ called: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 vi.mock("../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
+vi.mock("../services/coLoadingFillerCall.service", () => ({ coLoadingFillerCallService: calls }));
 vi.mock("../services/coLoadingSailing.service", () => ({ coLoadingSailingService: sailings }));
 
 import * as controller from "../controllers/coLoadingService.controller";
@@ -25,6 +27,8 @@ const MANAGERS_ONLY: [keyof typeof controller, () => ReturnType<typeof vi.fn>, R
   ["coLoadingServiceMoney", () => services.money, {}],
   ["coLoadingServiceMoneySet", () => services.saveMoney, money],
   ["coLoadingServiceTrend", () => sailings.trend, {}],
+  // Where customers bring their cargo (Council Outlay 19, S4).
+  ["coLoadingServiceDeliverTo", () => services.setDeliverTo, { deliverTo: "Sklad" }],
   ["coLoadingServiceInlandWeight", () => sailings.setInlandWeight, { inlandWeightKg: 18000 }],
   ["coLoadingSettingsSet", () => sailings.savePlanningPct, { planningVolumePct: 85 }],
   // The month view (Owl Council 2, M4), a service's transit days (S7) and the day the waiting lists count from (L3).

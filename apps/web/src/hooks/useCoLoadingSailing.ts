@@ -481,7 +481,7 @@ export function afterSailingNotices(qc: QueryClient, id: string, notices: interf
 }
 
 /** What a sailing's customers are told of: a list each on Customers to tell. */
-export type SailingNoticeKind = "sailed" | "rolled" | "left_behind" | "dates_changed";
+export type SailingNoticeKind = "sailed" | "rolled" | "left_behind" | "dates_changed" | "booking_confirmed";
 
 /** A sailing's customer notices (Council Outlay 14, C6; Outlay 19, S1, S2): who was told the cargo sailed, was rolled or left behind, or that its dates changed, and the recording of it for several shipments. */
 export function useSailingNotices(id: string) {
@@ -489,13 +489,30 @@ export function useSailingNotices(id: string) {
   const key = sailingKey(id, "notices");
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingNotices(id), enabled: !!id });
   const record = useMutation({
-    mutationFn: (input: { kind: SailingNoticeKind; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
+    mutationFn: (input: { kind: SailingNoticeKind; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[]; told?: { shipmentId: string; party: string; eta?: string }[] }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
     onSuccess: (notices) => afterSailingNotices(qc, id, notices),
     // Refused as a ticked shipment left the list meanwhile, was moved on or its customer told: read again, so it goes and takes its tick with it, or shows who told them.
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
   // Only a failed first read is an error (isLoadingError): a failed refresh keeps the lists, their ticks and the note typed.
   return { notices: query.data ?? null, isLoading: query.isLoading, isError: query.isLoadingError, record };
+}
+
+/**
+ * What the messages to the customers of these shipments are written from (Council Outlay 19, S3, S4). Read once as the window
+ * opens, and not behind it: a text somebody is writing does not change under them.
+ */
+export function useSailingMessages(id: string, kind: SailingNoticeKind, shipmentIds: readonly string[], opened: number) {
+  const query = useQuery({
+    queryKey: ["co-loading-messages", id, kind, [...shipmentIds].sort().join(","), opened],
+    queryFn: () => api.shipments.coLoadingSailingMessages(id, { kind, shipmentIds: [...shipmentIds] }),
+    enabled: !!id && shipmentIds.length > 0,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  return { messages: query.data ?? null, isLoading: query.isLoading, error: query.error, refetch: query.refetch };
 }
 
 /** The sailing's shipments picked for its Master Job; one marked Short-shipped is taken only when confirmed. */

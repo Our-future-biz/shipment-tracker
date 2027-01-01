@@ -99,6 +99,16 @@ export function useCoLoadingInlandWeight(serviceId: string) {
   });
 }
 
+/** A manager sets where customers bring their cargo for a service, or takes it off (""). */
+export function useCoLoadingDeliverTo(serviceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { deliverTo: string; expected?: string }) => api.shipments.coLoadingServiceDeliverTo(serviceId, v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: () => afterServiceRefused(qc, serviceId),
+  });
+}
+
 /** A manager names a service's handling agent, or takes it off (null). */
 export function useCoLoadingHandlingAgent(serviceId: string) {
   const qc = useQueryClient();
@@ -281,10 +291,20 @@ export function useServiceMoney(serviceId: string, enabled: boolean) {
   return { money: query.data ?? null, isLoading: query.isLoading, isError: query.isError, refetch: query.refetch, save };
 }
 
-/** Who fills the service's box, and who is missing (Owl Council 2, S12). No money: for everyone. */
+/** Who fills the service's box, and who is missing (Owl Council 2, S12), and the recording of a call to one not seen (Council Outlay 19, S9). No money: for everyone. */
 export function useServiceFillers(serviceId: string) {
-  const query = useQuery({ queryKey: [...LIST_KEY, "service-fillers", serviceId], queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
-  return { fillers: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch };
+  const qc = useQueryClient();
+  const key = [...LIST_KEY, "service-fillers", serviceId];
+  const called = useMutation({
+    mutationFn: (v: { customerId: string; note?: string }) => api.shipments.coLoadingServiceFillerCalled(serviceId, v),
+    onSuccess: (fillers) => {
+      qc.setQueryData(key, fillers);
+      void qc.invalidateQueries({ queryKey: ["customer-notes"] });
+    },
+    onError: () => qc.invalidateQueries({ queryKey: key }),
+  });
+  const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
+  return { fillers: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, called };
 }
 
 /** The service month by month (Owl Council 2, M4): managers only, as its money. */

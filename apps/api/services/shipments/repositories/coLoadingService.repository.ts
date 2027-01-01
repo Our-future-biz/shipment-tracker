@@ -138,6 +138,11 @@ class CoLoadingServiceRepository {
     return this.write(id, companyId, { inlandWeightKg }, (now) => expected !== undefined && now.inlandWeightKg !== expected, by, (now) => changesBetween(now, { inlandWeightKg }, { inlandWeightKg: "inland_weight" }));
   }
 
+  /** Sets where customers bring their cargo for the service, "" for nothing said (Council Outlay 19, S4). */
+  async setDeliverTo(id: string, companyId: string, deliverTo: string, expected?: string, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { deliverTo }, (now) => expected !== undefined && now.deliverTo !== expected, by, (now) => changesBetween(now, { deliverTo }, { deliverTo: "deliver_to" }));
+  }
+
   /** Sets the service's days at sea and days to the hub (Owl Council 2, S7). */
   async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null, expected?: TransitShown, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
     return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected), by, (now) => changesBetween(now, { transitDays, hubDays }, { transitDays: "transit_days", hubDays: "hub_days" }));

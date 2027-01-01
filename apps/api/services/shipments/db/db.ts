@@ -30,6 +30,7 @@ import * as coLoadingSailingSchema from "../schemas/coLoadingSailing.schema";
 import * as coLoadingSailingShipmentSchema from "../schemas/coLoadingSailingShipment.schema";
 import * as coLoadingBoxCostSchema from "../schemas/coLoadingBoxCost.schema";
 import * as coLoadingSailingCheckSchema from "../schemas/coLoadingSailingCheck.schema";
+import * as coLoadingFillerCallSchema from "../schemas/coLoadingFillerCall.schema";
 import * as coLoadingSettingSchema from "../schemas/coLoadingSetting.schema";
 import * as coLoadingPartyScreeningSchema from "../schemas/coLoadingPartyScreening.schema";
 import * as coLoadingInvoicesInSchema from "../schemas/coLoadingInvoicesIn.schema";
@@ -73,6 +74,7 @@ export const db = drizzle(pool, {
     ...coLoadingSailingShipmentSchema,
     ...coLoadingBoxCostSchema,
     ...coLoadingSailingCheckSchema,
+    ...coLoadingFillerCallSchema,
     ...coLoadingSettingSchema,
     ...coLoadingPartyScreeningSchema,
     ...coLoadingInvoicesInSchema,

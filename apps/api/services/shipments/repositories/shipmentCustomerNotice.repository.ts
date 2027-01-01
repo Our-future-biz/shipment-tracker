@@ -6,7 +6,10 @@ import { shipmentTable } from "../schemas/shipment.schema";
 import { shipmentCustomerNoticeTable as t, type NewShipmentCustomerNoticeRecord, type ShipmentCustomerNoticeRecord } from "../schemas/shipmentCustomerNotice.schema";
 
 /** A notice to write on a shipment, all but the dates it keeps a copy of (they are its shipment's). */
-export type NoticeToWrite = Pick<NewShipmentCustomerNoticeRecord, "shipmentId" | "kind" | "channel" | "toldTo" | "subject" | "note" | "toldById">;
+export type NoticeToWrite = Pick<NewShipmentCustomerNoticeRecord, "shipmentId" | "kind" | "channel" | "toldTo" | "subject" | "note" | "toldById"> & {
+  /** The ETA the message gave, where it is not the shipment's own. Left out: the shipment's. */
+  etaPod?: string | null;
+};
 
 class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
   constructor() {
@@ -72,7 +75,7 @@ class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
       }
       if (toWrite.length === 0) return [];
       const byId = new Map(shipments.map((s) => [s.id, s]));
-      await tx.insert(t).values(toWrite.map((n) => ({ ...n, companyId, ...datesToTell(byId.get(n.shipmentId)!) })));
+      await tx.insert(t).values(toWrite.map(({ etaPod, ...n }) => ({ ...n, companyId, ...datesToTell(byId.get(n.shipmentId)!), ...(etaPod === undefined ? {} : { etaPod }) })));
       return toWrite;
     });
   }

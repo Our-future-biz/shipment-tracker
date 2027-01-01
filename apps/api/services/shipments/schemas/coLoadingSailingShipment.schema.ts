@@ -54,6 +54,9 @@ export const coLoadingSailingShipmentTable = pgTable(
     // before this was remembered: nothing is told for those.
     dangerousAtLink: boolean("dangerous_at_link"),
     dangerousToldAt: timestamp("dangerous_told_at", { withTimezone: true }),
+    // Its customer is to get a booking confirmation (Council Outlay 19, S4): put in the box by us or the agent. False on a
+    // link made by a move, whose customer is told on "Rolled", and on one from before confirmations were kept.
+    toConfirm: boolean("to_confirm").notNull().default(false),
   },
   (table) => [
     ...defaultTableIndexes("co_loading_sailing_shipment", table),

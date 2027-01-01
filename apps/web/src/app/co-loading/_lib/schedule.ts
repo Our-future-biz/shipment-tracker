@@ -1,3 +1,4 @@
+import type { NoticeLanguage } from "@/lib/customerDraft";
 import { carrierEta, cutoffState, cutoffText, sailingTitle, stageOf, type MasterJobArrival } from "./sailings";
 
 // The schedule to send (Owl Council 2, S11: the cheapest selling tool here; the owner's answer: dates
@@ -37,7 +38,32 @@ export interface ScheduleRow {
   atHub: string;
 }
 
+/** The words of a schedule, in each language it is sent in (Council Outlay 19, S5). Short headings: the PDF's columns are narrow. */
+const WORDS = {
+  en: {
+    title: "sailing schedule",
+    all: "Sailing schedule",
+    asOf: (day: string) => `As of ${day}`,
+    none: "No sailing open for booking at the moment.",
+    columns: { sailing: "Sailing", cutoff: "Cargo in by", documents: "Documents by", departure: "Departure", eta: "ETA", atHub: "Available at hub" },
+    line: (r: ScheduleRow, docs: boolean) => `cargo in by ${r.cutoff},${docs ? ` documents by ${r.documents},` : ""} departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`,
+  },
+  cs: {
+    title: "harmonogram odjezdů",
+    all: "Harmonogram odjezdů",
+    asOf: (day: string) => `Stav k ${day}`,
+    none: "V tuto chvíli není k rezervaci otevřený žádný odjezd.",
+    columns: { sailing: "Spoj", cutoff: "Náklad do", documents: "Dokumenty do", departure: "Odjezd", eta: "ETA", atHub: "V hubu od" },
+    line: (r: ScheduleRow, docs: boolean) => `náklad do ${r.cutoff},${docs ? ` dokumenty do ${r.documents},` : ""} odjezd ${r.departure}, ETA ${r.eta}, v hubu od ${r.atHub}`,
+  },
+} as const satisfies Record<NoticeLanguage, unknown>;
+export const scheduleWords = (s: Pick<Schedule, "language">) => WORDS[s.language ?? "en"];
+
 export interface Schedule {
+  /** The language it is written in; English when left out. */
+  language?: NoticeLanguage;
+  /** The service's name alone, over its part of a schedule of several services. */
+  service?: string;
   title: string;
   /**
    * The route every sailing listed takes, said once on top: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)".
@@ -67,13 +93,13 @@ export function bookableSailings<S extends ScheduleSailing>(sailings: readonly S
     .slice(0, count);
 }
 
-const routeOf = (s: ScheduleSailing): string => [s.pol, s.pod, s.hub].filter(Boolean).join(" → ");
+export const routeOf = (s: ScheduleSailing): string => [s.pol, s.pod, s.hub].filter(Boolean).join(" → ");
 
 /**
  * The arrival a customer is told: the ATA or the carrier's ETA with the hub day from it, else the estimate from the
  * service's transit days (carrierEta).
  */
-const arrivalToSend = (s: ScheduleSailing): { eta: string | null | undefined; atHub: string | null | undefined } => {
+export const arrivalToSend = (s: ScheduleSailing): { eta: string | null | undefined; atHub: string | null | undefined } => {
   const carrier = s.masterJobArrival?.actualArrival || carrierEta(s.masterJobArrival, s.departureDate);
   return carrier ? { eta: carrier, atHub: s.masterJobArrival?.availableAtHub } : { eta: s.etaPort, atHub: s.availableAtHub };
 };
@@ -82,17 +108,19 @@ const arrivalToSend = (s: ScheduleSailing): { eta: string | null | undefined; at
  * The schedule of a service's bookable sailings. A sailing's ports are its own (Edit sailing changes them): one route on
  * top only when every sailing listed takes it - else each row names its own, never the first sailing's over the others.
  */
-export function scheduleOf(serviceName: string, sailings: readonly ScheduleSailing[], today: string, fmt: (d: string) => string, direction?: string | null): Schedule {
+export function scheduleOf(serviceName: string, sailings: readonly ScheduleSailing[], today: string, fmt: (d: string) => string, direction?: string | null, language: NoticeLanguage = "en"): Schedule {
   const next = bookableSailings(sailings, today);
   const routes = next.map(routeOf);
   const rowRoutes = new Set(routes).size > 1;
   return {
-    title: `${serviceName} — sailing schedule`,
+    language,
+    service: serviceName,
+    title: `${serviceName} — ${WORDS[language].title}`,
     route: rowRoutes ? "" : (routes[0] ?? ""),
     rowRoutes,
     withDocuments: next.some((s) => !!s.docsCutoffDate),
     madeOn: fmt(today),
-    note: scheduleNote(direction),
+    note: scheduleNote(direction, language),
     rows: next.map((s, i) => {
       const { eta, atHub } = arrivalToSend(s);
       return {
@@ -111,8 +139,14 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
 export const SCHEDULE_NOTE = "Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our warehouse.";
 /** An import box is filled by our agent at origin (Council Outlay 19, S5): the cargo goes to its warehouse, not ours. */
 export const SCHEDULE_NOTE_IMPORT = "Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our agent's warehouse at origin.";
+const SCHEDULE_NOTE_CS = "Plánovaná data, dopravce je může změnit. „Náklad do“ je termín, do kdy musí být zboží v našem skladu.";
+const SCHEDULE_NOTE_IMPORT_CS = "Plánovaná data, dopravce je může změnit. „Náklad do“ je termín, do kdy musí být zboží ve skladu našeho agenta v zemi odeslání.";
 /** The footnote of a service's schedule, by its direction. */
-export const scheduleNote = (direction: string | null | undefined): string => ((direction ?? "").trim().toLowerCase() === "import" ? SCHEDULE_NOTE_IMPORT : SCHEDULE_NOTE);
+export const scheduleNote = (direction: string | null | undefined, language: NoticeLanguage = "en"): string => {
+  const isImport = (direction ?? "").trim().toLowerCase() === "import";
+  if (language === "cs") return isImport ? SCHEDULE_NOTE_IMPORT_CS : SCHEDULE_NOTE_CS;
+  return isImport ? SCHEDULE_NOTE_IMPORT : SCHEDULE_NOTE;
+};
 
 /**
  * What "Schedule to send" shows (Test Council S2-10): the sailings while they are still being read
@@ -135,13 +169,34 @@ export function missingDaysWords(service: { transitDays: number | null; hubDays:
   return words;
 }
 
+const rowLines = (s: Schedule): string[] =>
+  s.rows.length ? s.rows.map((r) => `${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: ${scheduleWords(s).line(r, s.withDocuments)}`) : [scheduleWords(s).none];
+
 /** The schedule as plain text, for an e-mail. */
-export function scheduleText(s: Schedule): string {
-  const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];
-  if (!s.rows.length) lines.push("No sailing open for booking at the moment.");
-  for (const r of s.rows) lines.push(`${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: cargo in by ${r.cutoff},${s.withDocuments ? ` documents by ${r.documents},` : ""} departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
-  lines.push("", s.note);
-  return lines.join("\n");
+export const scheduleText = (s: Schedule): string => [s.title, ...(s.route ? [s.route] : []), scheduleWords(s).asOf(s.madeOn), "", ...rowLines(s), "", s.note].join("\n");
+
+/**
+ * The schedules of several services as one text (Council Outlay 19, S5): the day once on top, then each service with its own
+ * route and footnote - an import's cargo goes to the agent's warehouse, an export's to ours. One alone reads as its own schedule.
+ */
+export function schedulesText(list: readonly Schedule[]): string {
+  const [first] = list;
+  if (!first) return "";
+  if (list.length === 1) return scheduleText(first);
+  return [scheduleWords(first).all, scheduleWords(first).asOf(first.madeOn), ...list.map((s) => ["", s.service || s.title, ...(s.route ? [s.route] : []), ...rowLines(s), s.note].join("\n"))].join("\n");
+}
+
+/** The open services with a sailing a customer can still book, in the order given, each as its schedule; the others by name, as those with nothing to send. */
+export function allSchedules(
+  services: readonly { id: string; name: string; direction?: string | null; closedAt?: string | null }[],
+  sailings: readonly (ScheduleSailing & { serviceId: string })[],
+  today: string,
+  fmt: (d: string) => string,
+  language: NoticeLanguage,
+): { toSend: { id: string; schedule: Schedule }[]; nothing: string[] } {
+  const open = services.filter((s) => !s.closedAt);
+  const made = open.map((s) => ({ id: s.id, schedule: scheduleOf(s.name, sailings.filter((x) => x.serviceId === s.id), today, fmt, s.direction, language) }));
+  return { toSend: made.filter((m) => m.schedule.rows.length > 0), nothing: made.filter((m) => m.schedule.rows.length === 0).map((m) => m.schedule.service!) };
 }
 
 /**

@@ -17,6 +17,7 @@ vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxC
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: { openOf: vi.fn(async () => new Map()), add: vi.fn(async () => undefined) } }));
+vi.mock("../../repositories/coLoadingFillerCall.repository", () => ({ coLoadingFillerCallRepository: { latestOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: {} }));
 vi.mock("../../services/coLoadingToday", () => ({ inHubOf: vi.fn(async () => new Map()), checklistsOf: vi.fn(async () => null), agentWaitingOf: vi.fn(async () => null) }));

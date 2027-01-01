@@ -103,6 +103,7 @@ export function CoLoadingServicePage() {
             </div>
             <p className={`${PAGE_SUBTITLE} m-0`}>{tileLine(service)}</p>
             {service.note && <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>{service.note}</p>}
+            {service.deliverTo && <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>Cargo is delivered to: {service.deliverTo.replace(/\n+/g, ", ")}</p>}
             {(service.transitDays !== null || service.inlandWeightKg !== null) && (
               <p className={`${PAGE_SUBTITLE} m-0`}>
                 {[

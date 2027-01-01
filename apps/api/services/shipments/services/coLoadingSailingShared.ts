@@ -300,9 +300,9 @@ export const fillOf = (
  * counted shipments marked Short-shipped that are still on it - and what is to be put right by hand on it (Council Outlay 19, T2). The sailing's own page carries the
  * same (page), worked out here for both, so its header never says other than the board.
  */
-export const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean; loadState?: string | null }[] } | null, notTold: ReadonlyMap<string, number> | null, toPutRight: ReadonlyMap<string, number> | null) => ({
+export const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean; loadState?: string | null }[] } | null, telling: ReadonlyMap<string, { notTold: number; toConfirm: number }> | null, toPutRight: ReadonlyMap<string, number> | null) => ({
   ...(toPutRight ? { toPutRight: toPutRight.get(sailingId) ?? 0 } : {}),
-  ...(notTold ? { notTold: notTold.get(sailingId) ?? 0 } : {}),
+  ...(telling ? { notTold: telling.get(sailingId)?.notTold ?? 0, toConfirm: telling.get(sailingId)?.toConfirm ?? 0 } : {}),
   ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length } : {}),
 });
 

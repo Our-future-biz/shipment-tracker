@@ -87,6 +87,7 @@ vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadin
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: meanwhile.SailingChangedMeanwhile }));
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, companyUsersWithRoles: chat.usersWithRoles }));
+vi.mock("../../repositories/coLoadingFillerCall.repository", () => ({ coLoadingFillerCallRepository: { latestOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: told.log }));
 const toPutRight = vi.hoisted(() => ({ openOf: vi.fn(async (..._args: unknown[]) => new Map<string, number>()) }));
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: toPutRight }));

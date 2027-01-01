@@ -298,7 +298,7 @@ class CoLoadingAgentBookingRepository {
     const { companyId } = now;
     const [link] = await tx
       .insert(links)
-      .values({ companyId, sailingId: sailing.id, shipmentId: shipment.id, createdById: by.id, createdByName: by.name, linkedNote: reason })
+      .values({ companyId, sailingId: sailing.id, shipmentId: shipment.id, createdById: by.id, createdByName: by.name, linkedNote: reason, toConfirm: true })
       .onConflictDoNothing()
       .returning({ id: links.id });
     if (!link) return false;

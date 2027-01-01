@@ -6,12 +6,12 @@
 import { toldWhen } from "./customerNotice";
 import { shortReasonWords } from "./coLoadingAgentRecord";
 
-/** What a sailing's customers are told: that it sailed, was rolled, was left behind (Council Outlay 19, S1), or that the sailing's dates moved (S2). */
-export type SailingNoticeKind = "sailed" | "rolled" | "left_behind" | "dates_changed";
-export const SAILING_NOTICE_KINDS: readonly SailingNoticeKind[] = ["sailed", "rolled", "left_behind", "dates_changed"];
+/** What a sailing's customers are told: that it sailed, was rolled, was left behind (Council Outlay 19, S1), that the sailing's dates moved (S2), or that it is booked on it (S4). */
+export type SailingNoticeKind = "sailed" | "rolled" | "left_behind" | "dates_changed" | "booking_confirmed";
+export const SAILING_NOTICE_KINDS: readonly SailingNoticeKind[] = ["sailed", "rolled", "left_behind", "dates_changed", "booking_confirmed"];
 export const isSailingNoticeKind = (kind: unknown): kind is SailingNoticeKind => SAILING_NOTICE_KINDS.includes(kind as SailingNoticeKind);
 /** The notices that tell a customer when the cargo goes or comes: after one, a moved date is news. */
-export const DATE_TELLING_KINDS: readonly string[] = ["status", "arrival_notice", "eta_change", "sailed", "rolled", "dates_changed"];
+export const DATE_TELLING_KINDS: readonly string[] = ["status", "arrival_notice", "eta_change", "sailed", "rolled", "dates_changed", "booking_confirmed"];
 /** Every kind the lists are worked out from, for one read. */
 export const NOTICE_KINDS_READ: readonly string[] = [...new Set<string>([...SAILING_NOTICE_KINDS, ...DATE_TELLING_KINDS])];
 /** From how many days a moved departure or arrival is told again (D2). */
@@ -40,6 +40,11 @@ export interface NoticeLink {
   actualArrival?: string | null;
   /** The shipment's customer in the Customer Database, for the Communication log; null or left out when it has none. */
   customerId?: string | null;
+  /** Its consignee, who is told in place of a customer that is an overseas agent. */
+  consignee?: string;
+  consigneeId?: string | null;
+  /** Put on the sailing since booking confirmations are kept, and not by a move: its customer is to get one (Council Outlay 19, S4). */
+  toConfirm?: boolean;
   /** Where a moved shipment went: "WEEK 52"; "" when not known. */
   movedTo: string;
   /** Of a moved shipment: the sailing it is on by now, and since when (sailingsNowOf); left out when it is on none. */
@@ -82,7 +87,7 @@ export function sailingsNowOf(links: readonly StandingLink[]): Map<string, Saili
 const lastMoveOf = (links: readonly StandingLink[]): StandingLink | undefined => links.filter((l) => l.removedAt !== null).sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime())[0];
 
 /**
- * Since when a notice of this kind on one shipment says the same thing again: "sailed", "left behind" and "dates changed" since it is on its sailing,
+ * Since when a notice of this kind on one shipment says the same thing again: "sailed", "left behind", "dates changed" and "booking confirmed" since it is on its sailing,
  * "rolled" since its last move. Null - any earlier one does - when it is on no sailing, or was never moved.
  */
 export function sameThingSince(kind: SailingNoticeKind, links: readonly StandingLink[]): Date | null {
@@ -119,6 +124,8 @@ export interface NoticeRow {
   movedAt?: string;
   /** For changed dates: what moved since the customer was told. `movedAt` is then the sailing's last change of departure. */
   moved?: MovedDate[];
+  /** For bookings: nobody has confirmed it yet and it is to be - only while cargo can still come in. */
+  due?: boolean;
   /** For changed dates told already: what was told, as recorded. */
   toldWhat?: string;
   /** Who told the customer, how and when (ISO); null while nobody has. */
@@ -205,6 +212,8 @@ export interface SailingDates {
   departureDate: string | null;
   hasSailed: boolean;
   changes: readonly DepartureChange[];
+  /** Its cut-off has passed: a booking not confirmed by then is no longer waited for. Left out: it has not. */
+  cutoffPassed?: boolean;
 }
 
 /** The departure date as it stood at a moment: what the first change after it replaced, else today's. */
@@ -247,12 +256,30 @@ export function datesChangedRows(links: readonly NoticeLink[], notices: readonly
   return rows.sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
 }
 
-/** A sailing's four lists, from every notice of its shipments (each with its kind). */
+/**
+ * The shipments booked on a sailing still to leave (Council Outlay 19, S4), with who confirmed it to the customer since it
+ * was linked: not a cancelled or Short-shipped one. `due`: to be confirmed yet. One moved here is never due - its customer
+ * is told on "Rolled" - nor one linked before confirmations were kept; both can be confirmed all the same. By job number.
+ */
+export function bookedRows(links: readonly NoticeLink[], notices: readonly ToldNotice[], dates: SailingDates, cancelledStatus: string): NoticeRow[] {
+  if (dates.hasSailed) return [];
+  const lastChange = [...dates.changes].sort((a, b) => b.changedAt.getTime() - a.changedAt.getTime())[0];
+  return links
+    .filter((l) => l.removedAt === null && l.status !== cancelledStatus && l.loadState !== "short_shipped")
+    .map((l) => {
+      const told = toldSince(notices, l.shipmentId, l.linkedAt, "first");
+      return { shipmentId: l.shipmentId, jobNumber: l.jobNumber, customer: l.customer, ...(lastChange ? { movedAt: lastChange.changedAt.toISOString() } : {}), due: told === null && !!l.toConfirm && !dates.cutoffPassed, told };
+    })
+    .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
+}
+
+/** A sailing's five lists, from every notice of its shipments (each with its kind). */
 export interface CustomerLists {
   sailed: NoticeRow[];
   rolled: NoticeRow[];
   leftBehind: NoticeRow[];
   datesChanged: NoticeRow[];
+  booked: NoticeRow[];
 }
 
 export function customerLists(links: readonly NoticeLink[], notices: readonly ToldNotice[], dates: SailingDates, cancelledStatus: string): CustomerLists {
@@ -262,12 +289,13 @@ export function customerLists(links: readonly NoticeLink[], notices: readonly To
     rolled: rolledRows(links, of("rolled"), cancelledStatus),
     leftBehind: leftBehindRows(links, of("left_behind"), cancelledStatus),
     datesChanged: datesChangedRows(links, notices, dates, cancelledStatus),
+    booked: bookedRows(links, of("booking_confirmed"), dates, cancelledStatus),
   };
 }
 
 /** The list a kind is recorded from. */
 export const rowsOfKind = (lists: CustomerLists, kind: SailingNoticeKind): NoticeRow[] =>
-  kind === "sailed" ? lists.sailed : kind === "rolled" ? lists.rolled : kind === "left_behind" ? lists.leftBehind : lists.datesChanged;
+  kind === "sailed" ? lists.sailed : kind === "rolled" ? lists.rolled : kind === "left_behind" ? lists.leftBehind : kind === "booking_confirmed" ? lists.booked : lists.datesChanged;
 
 /**
  * How many customers of a sailing are still to tell (the board's mark, Owl Council 2, S2): those of the shipments rolled
@@ -278,12 +306,16 @@ export function notToldCount(lists: CustomerLists, hasSailed: boolean): number {
   return (hasSailed ? open(lists.sailed) : 0) + open(lists.rolled) + open(lists.leftBehind) + open(lists.datesChanged);
 }
 
+/** How many bookings are still to confirm to the customer: a mark of its own, not counted among those not told. */
+export const toConfirmCount = (lists: Pick<CustomerLists, "booked">): number => lists.booked.filter((r) => r.due).length;
+
 /** Why a shipment is no longer on the list of a kind. */
 const GONE: Record<SailingNoticeKind, string> = {
   sailed: "taken off the sailing, cancelled or not marked Loaded now",
   rolled: "back on this sailing, taken off or cancelled",
   left_behind: "taken off the sailing, cancelled or no longer marked Short-shipped",
   dates_changed: "taken off the sailing, cancelled, or its dates are as the customer knows them",
+  booking_confirmed: "taken off the sailing, cancelled or marked Short-shipped",
 };
 
 /** Why these shipments cannot be recorded as told, or null: each must be on the list of that kind. `links`, the sailing's own, name the ones that are not. */
@@ -313,8 +345,10 @@ export function changedSinceSeen(shipmentIds: readonly string[], rows: readonly 
   const shown = new Map(seen.map((s) => [s.shipmentId, s]));
   const asked = rows.filter((r) => shipmentIds.includes(r.shipmentId) && shown.has(r.shipmentId));
   const name = (r: NoticeRow) => r.jobNumber || "A ticked shipment";
-  if (kind === "rolled" || kind === "dates_changed") {
-    const moved = asked.filter((r) => r.movedAt !== (shown.get(r.shipmentId)!.movedAt ?? r.movedAt));
+  if (kind === "rolled" || kind === "dates_changed" || kind === "booking_confirmed") {
+    // A booking shown with no change of departure counts as none: its first change since is one too.
+    const was = (r: NoticeRow) => shown.get(r.shipmentId)!.movedAt ?? (kind === "booking_confirmed" ? undefined : r.movedAt);
+    const moved = asked.filter((r) => r.movedAt !== was(r));
     return moved.length === 0 ? null : `${moved.map(name).join(", ")}: ${kind === "rolled" ? "moved on again" : "the departure was moved again"} since the list was read. Nothing was recorded: read the list again.`;
   }
   // Told of being left behind already: no second notice is written (record), so nothing is refused.
@@ -329,6 +363,7 @@ const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.sli
 /** What the notice says on the shipment's own record: "Sailed on WEEK 51", "Rolled from WEEK 51 to WEEK 52: Box full", "Left behind by WEEK 51: No room", "New dates of WEEK 51: departure 04.01.2027, was 30.12.2026". */
 export function noticeSubject(kind: SailingNoticeKind, sailingName: string, row: Pick<NoticeRow, "movedTo" | "reason" | "moved">): string {
   if (kind === "sailed") return `Sailed on ${sailingName}`;
+  if (kind === "booking_confirmed") return `Booking confirmed on ${sailingName}`;
   if (kind === "left_behind") return `Left behind by ${sailingName}${row.reason ? `: ${row.reason}` : ""}`.slice(0, 500);
   if (kind === "dates_changed") return `New dates of ${sailingName}: ${(row.moved ?? []).map((m) => `${m.what === "ETA" ? "ETA" : "departure"} ${czDay(m.now)}, was ${czDay(m.told)}`).join("; ")}`.slice(0, 500);
   return `Rolled from ${sailingName}${row.movedTo ? ` to ${row.movedTo}` : ""}${row.reason ? `: ${row.reason}` : ""}`.slice(0, 500);

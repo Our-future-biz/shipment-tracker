@@ -37,7 +37,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         const marked = loadState ? { loadState, loadStateByName: by.name, loadStateAt: new Date(), shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "" } : {};
         const rows = await tx
           .insert(links)
-          .values(shipmentIds.map((shipmentId) => ({ companyId, sailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote: note, ...marked })))
+          .values(shipmentIds.map((shipmentId) => ({ companyId, sailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote: note, toConfirm: true, ...marked })))
           .onConflictDoNothing()
           .returning({ id: links.id });
         // Thrown to undo the transaction: that is the "none" of all or none.

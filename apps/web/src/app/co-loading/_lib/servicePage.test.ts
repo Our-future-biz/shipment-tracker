@@ -14,7 +14,7 @@ describe("a service's page", () => {
   });
 
   it("keeps only the name, the money and Reopen in a closed service's Settings", () => {
-    expect(settingsSectionsFor(false)).toHaveLength(7);
+    expect(settingsSectionsFor(false)).toHaveLength(8);
     expect(settingsSectionsFor(true).map((x) => x.label)).toEqual(["Service", "Money", "Reopen service"]);
   });
 

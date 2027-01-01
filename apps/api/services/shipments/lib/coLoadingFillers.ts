@@ -1,6 +1,7 @@
 // Who fills the box, and who is missing (Owl Council 2, S12): a service's customers by W/M over its
 // last eight sailings that left, and those not seen for four weeks - a call list. No money. Pure.
 
+import { businessDay } from "../../../lib/businessDate";
 import { screeningNameKey } from "../../../lib/screening";
 import { aboard } from "./coLoadingLoadState";
 import { boxNeverSailed, leftDay, sailingHasLeft } from "./coLoadingMonths";
@@ -42,7 +43,19 @@ export interface ServiceFiller {
   lastDeparture: string;
   /** Its last sailing left more than four weeks ago and it has no counted shipment on one still to come, nor one left behind since: one to call. */
   notSeen: boolean;
+  /** Who of us looks after the company, by name; "" for nobody, and for a name typed by hand. */
+  owner?: string;
+  /** Who called it since its last sailing and when (ISO), while it is not seen; left out when nobody has. */
+  called?: { at: string; byName: string; note: string };
 }
+
+/** What recording a call answers: the list as it is now, and whether the call reached the customer's Communication log. */
+export interface FillerCalled extends ServiceFillers {
+  logged: boolean;
+}
+
+/** The most characters of what was said in a call. */
+export const CALL_NOTE_MAX = 500;
 
 export interface ServiceFillers {
   /** How many sailings were counted (at most eight), and the first and last departure date among them; "" with none. */
@@ -53,6 +66,26 @@ export interface ServiceFillers {
   /** Most W/M first. */
   customers: ServiceFiller[];
 }
+
+/**
+ * The customers with who looks after each and - for one not seen - the last call made to it since its last sailing
+ * (Council Outlay 19, S9): a call before that one was about an earlier gap. One seen again carries none.
+ */
+export function withOwnerAndCall(fillers: ServiceFillers, ownerOf: (customerId: string) => string, calls: ReadonlyMap<string, { calledAt: Date; calledByName: string; note: string }>): ServiceFillers {
+  return {
+    ...fillers,
+    customers: fillers.customers.map((c) => {
+      const call = c.customerId && c.notSeen ? calls.get(c.customerId) : undefined;
+      const current = call && businessDay(call.calledAt) > c.lastDeparture ? call : undefined;
+      return { ...c, owner: c.customerId ? ownerOf(c.customerId) : "", ...(current ? { called: { at: current.calledAt.toISOString(), byName: current.calledByName, note: current.note } } : {}) };
+    }),
+  };
+}
+
+const czDay = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+/** The call in the customer's Communication log. */
+export const callLogText = (serviceName: string, lastDeparture: string, note: string): string =>
+  [`Called about ${serviceName}: nothing on our sailings ${lastDeparture ? `since ${czDay(lastDeparture)}` : "for four weeks"}`, note].filter(Boolean).join(" · ");
 
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 const minus = (ymd: string, days: number) => {

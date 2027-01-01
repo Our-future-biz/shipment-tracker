@@ -232,6 +232,13 @@
       "when": 1798798334556,
       "tag": "0032_mute_dark_phoenix",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798800112373,
+      "tag": "0033_hot_lifeguard",
+      "breakpoints": true
     }
   ]
 }

@@ -31,6 +31,9 @@ export const NOTICE_KIND_OPTIONS = [
   { value: "dates_changed", label: "Sailing dates changed" },
 ] as const;
 
+/** What each recorded kind is called. A booking is confirmed from its Co-Loading sailing only, which knows the cut-off and where the cargo goes. */
+export const NOTICE_KIND_LABEL: ReadonlyMap<string, string> = new Map<string, string>([...NOTICE_KIND_OPTIONS.map((o) => [o.value, o.label] as const), ["booking_confirmed", "Booking confirmed"]]);
+
 export type NoticeKindValue = (typeof NOTICE_KIND_OPTIONS)[number]["value"];
 
 /** The kind the server records: a changed warehouse ETA has its own message, and is an ETA change on record (its subject says which). */
@@ -43,8 +46,8 @@ export interface DraftText {
 
 const SUBJECT = "{reference}";
 
-const OPENING: Record<NoticeLanguage, string> = { en: "Dear {contact},", cs: "Dobrý den {contact}," };
-const CLOSING: Record<NoticeLanguage, string> = { en: "Best regards,\n{sender}", cs: "S pozdravem\n{sender}" };
+export const OPENING: Record<NoticeLanguage, string> = { en: "Dear {contact},", cs: "Dobrý den {contact}," };
+export const CLOSING: Record<NoticeLanguage, string> = { en: "Best regards,\n{sender}", cs: "S pozdravem\n{sender}" };
 
 const BODY: Record<NoticeKindValue, Record<NoticeLanguage, { subject: string; lead: string }>> = {
   status: {
@@ -112,7 +115,7 @@ export function standardDraft(kind: NoticeKindValue, language: NoticeLanguage): 
 }
 
 /** "1,500" is one and a half to a Czech reader: figures are written the way of the message's language. */
-const numberIn: Record<NoticeLanguage, (n: number) => string> = {
+export const numberIn: Record<NoticeLanguage, (n: number) => string> = {
   en: fmtNum,
   cs: (n) => n.toLocaleString("cs-CZ", { maximumFractionDigits: 2 }).replace(/\s/g, " "),
 };
@@ -140,7 +143,7 @@ export const missingPapers = (shipment: ShipmentItem): Paper[] =>
   !needsCustoms(shipment) || shipment.customsStatus === CLEARED || shipment.actualDeliveryDate ? [] : CUSTOMS_DOCUMENT_TYPES.filter((type) => !(shipment.documentTypes ?? []).includes(type));
 
 // With no person to name: Czech says hello without a name, English needs someone to be dear.
-const NO_CONTACT: Record<NoticeLanguage, string> = { en: "Sir or Madam", cs: "" };
+export const NO_CONTACT: Record<NoticeLanguage, string> = { en: "Sir or Madam", cs: "" };
 
 export type DraftValues = Record<"contact" | "reference" | NoticeDateKey | "facts" | "papers" | "sender" | "sailing", string>;
 
@@ -212,7 +215,7 @@ export function datesBeforeEta(dates: NoticeDates, milestones: readonly Tracking
   return NOTICE_DATE_KEYS.filter((key) => key !== "eta" && !!dates[key] && dates[key]! >= leaves && dates[key]! < eta);
 }
 
-const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: "odjezd" };
+export const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: "odjezd" };
 
 /**
  * What each placeholder stands for on this shipment. `sailing` is the Co-Loading sailing it is on

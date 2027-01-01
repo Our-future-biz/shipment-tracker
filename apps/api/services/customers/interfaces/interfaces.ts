@@ -421,6 +421,11 @@ export interface CustomerRef {
   label: CustomerLabel;
   /** Whether it is a customer, a supplier, an agent… */
   roles?: CustomerRole[];
+  /** The language it is written to in. */
+  language?: CustomerLanguage;
+  /** Who of us looks after it: an e-mail ("" for nobody), and the user's id where it is known. */
+  salesOwner?: string;
+  salesOwnerUserId?: string | null;
 }
 
 /** A company a name typed by hand reads as: by its name now, or by one it had before it was renamed. */

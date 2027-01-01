@@ -13,7 +13,7 @@ import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoa
 import { coordinatorsProblem } from "../lib/coLoadingAgentRecord";
 import { stillWithAgentRefusal } from "../lib/coLoadingAgentQueue";
 import { bookingsWaitRefusal } from "../lib/coLoadingSailing";
-import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
+import { cleanDeliverTo, DEFAULT_PLANNING_VOLUME_PCT, deliverToProblem, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
 import { coLoadingChangeRepository } from "../repositories/coLoadingChange.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { SERVICE_RUN_LOCKED, canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, serviceRunChanges, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
@@ -40,6 +40,7 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   inlandWeightKg: r.inlandWeightKg,
   transitDays: r.transitDays,
   hubDays: r.hubDays,
+  deliverTo: r.deliverTo,
   handlingAgentId: r.handlingAgentId,
   coordinatorIds: r.coordinatorIds,
   agentManifest: r.agentManifest,
@@ -197,6 +198,17 @@ class CoLoadingServiceService {
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
     const row = await unlessChanged("The transit days of this service were", repo.setTransit(id, companyId, transitDays, hubDays, expected, await whoIs(userId)));
+    if (!row) throw APIError.notFound("Service not found");
+    return toItem(row);
+  }
+
+  /** Sets where customers bring their cargo, for the booking confirmations (Council Outlay 19, S4); "" takes it off. Not while the service is closed. `expected`: what the dialog showed. */
+  async setDeliverTo(id: string, deliverTo: string, companyId: string, expected?: string, userId?: string): Promise<CoLoadingServiceItem> {
+    const cleaned = cleanDeliverTo(deliverTo);
+    const problem = deliverToProblem(cleaned);
+    if (problem) throw APIError.invalidArgument(problem);
+    await this.requireOpen(id, companyId);
+    const row = await unlessChanged("Where cargo is delivered to was", repo.setDeliverTo(id, companyId, cleaned, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }

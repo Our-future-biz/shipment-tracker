@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn(), departureChangesOf: vi.fn() }));
-const sailings = vi.hoisted(() => ({ get: vi.fn() }));
+const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn(), departureChangesOf: vi.fn(), messageShipments: vi.fn() }));
+const sailings = vi.hoisted(() => ({ get: vi.fn(), cargoOfShipments: vi.fn(), sailingsOf: vi.fn() }));
 const notices = vi.hoisted(() => ({ ofKind: vi.fn(), createForShipments: vi.fn() }));
-const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
+const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn(), _internalCustomerRefs: vi.fn() }));
+vi.mock("../../services/coLoadingSailingShared", () => ({ toItem: (r: object) => ({ ...r }), masterJobArrivalsOf: async () => new Map() }));
+vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: { get: async () => ({ direction: "export", deliverTo: "Sklad Uhříněves" }) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ customers: customerLog }));
@@ -209,6 +211,63 @@ describe("left behind and changed dates (Council Outlay 19, S1, S2)", () => {
     await expect(service.record(SAILING, { kind: "left_behind", shipmentIds: [B], channel: "phone" }, USER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("no longer marked Short-shipped") });
     notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "left_behind" ? [{ id: "n-2", shipmentId: A, createdAt: new Date("2026-11-25T09:00:00Z"), toldById: null, channel: "phone" }] : []));
     expect(await service.record(SAILING, { kind: "left_behind", shipmentIds: [A], channel: "phone" }, USER)).toMatchObject({ recorded: 0 });
+    expect(notices.createForShipments).not.toHaveBeenCalled();
+  });
+});
+
+describe("the messages to a sailing's customers (Council Outlay 19, S3, S4)", () => {
+  const open = { id: SAILING, serviceId: "srv", vessel: "WEEK 51", voyage: "", stage: "open", departureDate: "2099-12-10", cutoffDate: "2099-12-05", cutoffTime: "" };
+  const shipment = (id: string, more = {}) => ({ id, jobNumber: id === A ? "CZLCL1" : "CZLCL2", customer: "Alfa", customerId: "cust-a", customerPic: "", customerPicContactId: null, customerReference: "PO-1", consignee: "", consigneeId: null, consigneeContact: "", consigneeContactId: null, pol: "P", pod: "D", estimatedDeparture: null, actualDeparture: null, estimatedArrival: null, actualArrival: null, etaWarehouse: null, ...more });
+  beforeEach(() => {
+    sailings.get.mockResolvedValue(open);
+    logRepo.noticeLinks.mockResolvedValue([link(A, "CZLCL1", { customerId: "cust-a", consignee: "Beta a.s.", consigneeId: "cust-b", toConfirm: true }), link(B, "CZLCL2", { customerId: "cust-a", consignee: "Typed by hand", consigneeId: null, toConfirm: true })]);
+    logRepo.messageShipments.mockResolvedValue([shipment(A, { consignee: "Beta", consigneeId: "cust-b" }), shipment(B)]);
+    sailings.cargoOfShipments.mockResolvedValue(new Map([[A, { freightMode: "Sea LCL", pcs: "4", totalWeightTons: "0.5", totalVolumeCbm: "2", cargoDimensions: [], containers: [] }]]));
+    sailings.sailingsOf.mockResolvedValue([{ shipmentId: A, sailingId: SAILING }, { shipmentId: B, sailingId: SAILING }]);
+    customerLog._internalCustomerRefs.mockResolvedValue({ customers: [{ id: "cust-a", companyName: "Alfa s.r.o.", roles: ["agent"], language: "en" }, { id: "cust-b", companyName: "Beta a.s.", roles: ["customer"], language: "cs" }], contacts: [{ id: "k1", customerId: "cust-b", name: "Eva", email: "eva@example.test", phone: "", isMain: true }] });
+    customerLog._internalNoteFromShipment.mockResolvedValue(undefined);
+  });
+
+  it("says who each goes to, in which language, and where the cargo is delivered: an overseas agent's shipment to its consignee", async () => {
+    const read = await service.messages(SAILING, "booking_confirmed", [A, B, A], COMPANY);
+    expect(read.companiesRead).toBe(true);
+    expect(read.sailings).toMatchObject([{ id: SAILING, deliverTo: "Sklad Uhříněves", direction: "export" }]);
+    expect(read.shipments.map((s) => [s.jobNumber, s.recipient, s.contact?.email ?? null, s.colli, s.weightKg])).toEqual([
+      ["CZLCL1", { party: "consignee", id: "cust-b", name: "Beta a.s.", language: "cs", agent: "Alfa" }, "eva@example.test", 4, 500],
+      ["CZLCL2", { party: "customer", id: "cust-a", name: "Alfa s.r.o.", language: "en" }, null, 0, 0],
+    ]);
+    expect(notices.createForShipments).not.toHaveBeenCalled();
+  });
+
+  it("leaves the languages and contacts out, and says so, when the Customer Database does not answer", async () => {
+    customerLog._internalCustomerRefs.mockRejectedValue(new Error("down"));
+    const read = await service.messages(SAILING, "booking_confirmed", [B], COMPANY);
+    expect(read.companiesRead).toBe(false);
+  });
+
+  it("takes only shipments on the list, and confirms no booking on a sailing that left", async () => {
+    await expect(service.messages(SAILING, "booking_confirmed", ["00000000-0000-4000-8000-0000000000c3"], COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
+    sailings.get.mockResolvedValue({ ...open, stage: "departed" });
+    await expect(service.messages(SAILING, "booking_confirmed", [A], COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("This sailing has left") });
+    await expect(service.record(SAILING, { kind: "booking_confirmed", shipmentIds: [A], channel: "email" }, USER)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(notices.createForShipments).not.toHaveBeenCalled();
+  });
+
+  it("records the consignee as the one told, in its own log, with the ETA the message gave", async () => {
+    await service.record(SAILING, { kind: "booking_confirmed", shipmentIds: [A, B], channel: "email", told: [{ shipmentId: A, party: "consignee", eta: "2099-12-30" }] }, USER);
+    expect(notices.createForShipments).toHaveBeenCalledWith(
+      COMPANY,
+      [expect.objectContaining({ shipmentId: A, kind: "booking_confirmed", toldTo: "Beta a.s.", etaPod: "2099-12-30", subject: "Booking confirmed on WEEK 51" }), expect.not.objectContaining({ etaPod: expect.anything() })],
+      new Map(),
+    );
+    expect(customerLog._internalNoteFromShipment.mock.calls.map(([c]) => [c.customerId, c.type])).toEqual([["cust-b", "Email"], ["cust-a", "Email"]]);
+  });
+
+  it("refuses a consignee that is not in the Customer Database, a party that is none and an ETA that is no day: nothing is written", async () => {
+    const record = (told: object[]) => service.record(SAILING, { kind: "booking_confirmed", shipmentIds: [B], channel: "email", told: told as never }, USER);
+    await expect(record([{ shipmentId: B, party: "consignee" }])).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("CZLCL2") });
+    await expect(record([{ shipmentId: B, party: "shipper" }])).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(record([{ shipmentId: B, party: "customer", eta: "2099-02-31" }])).rejects.toMatchObject({ code: "invalid_argument" });
     expect(notices.createForShipments).not.toHaveBeenCalled();
   });
 });

@@ -26,6 +26,7 @@ export const SETTINGS_SECTIONS = [
   { key: "money", label: "Money" },
   { key: "inland", label: "Inland weight" },
   { key: "transit", label: "Transit days" },
+  { key: "deliver", label: "Deliver cargo to" },
   { key: "agent", label: "Handling agent" },
   { key: "coordinators", label: "Coordinators" },
   { key: "close", label: "Close service" },

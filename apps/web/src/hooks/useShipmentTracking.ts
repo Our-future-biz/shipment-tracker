@@ -92,7 +92,7 @@ export type FreeTimeSeen = services.FreeTimeSeen;
 export const shipmentTrackingKey = (shipmentId: string) => ["shipment-tracking", shipmentId] as const;
 
 /** The notice kinds a Co-Loading sailing's Customers to tell lists (Council Outlay 14, C6). */
-const SAILING_NOTICE_KINDS = new Set(["sailed", "rolled", "left_behind", "dates_changed"]);
+const SAILING_NOTICE_KINDS = new Set(["sailed", "rolled", "left_behind", "dates_changed", "booking_confirmed"]);
 
 /**
  * What a customer notice recorded on the shipment leaves stale, beside its tracking (`settled`): the

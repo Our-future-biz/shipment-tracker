@@ -20,6 +20,8 @@ export const NOTICE_KINDS = {
   // Council Outlay 19, S1 and S2.
   left_behind: "Left behind",
   dates_changed: "Sailing dates changed",
+  // Council Outlay 19, S4.
+  booking_confirmed: "Booking confirmed",
 } as const;
 
 export type NoticeKind = keyof typeof NOTICE_KINDS;
@@ -32,7 +34,7 @@ export const isNoticeChannel = (channel: string): channel is NoticeChannel => (N
 
 /** Worth a line in the Customer Database's Communication log; a plain status mail would bury sales' own notes (D13). */
 // "rolled" too (Owl Council 2, S2): a customer told that their cargo did not sail is news sales must find in the customer's own log.
-export const LOGGED_NOTICE_KINDS: ReadonlySet<string> = new Set<NoticeKind>(["arrival_notice", "eta_change", "pod_sent", "rolled", "left_behind", "dates_changed"]);
+export const LOGGED_NOTICE_KINDS: ReadonlySet<string> = new Set<NoticeKind>(["arrival_notice", "eta_change", "pod_sent", "rolled", "left_behind", "dates_changed", "booking_confirmed"]);
 
 /** A checklist tick that means the customer was told: the notice writes the tick. */
 export const TICK_NOTICES: Readonly<Record<string, NoticeKind>> = {

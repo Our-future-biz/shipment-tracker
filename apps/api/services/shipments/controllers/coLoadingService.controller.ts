@@ -3,8 +3,9 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
-import type { ServiceFillers } from "../lib/coLoadingFillers";
+import type { FillerCalled, ServiceFillers } from "../lib/coLoadingFillers";
 import type { ServiceMonths } from "../lib/coLoadingMonths";
+import { coLoadingFillerCallService } from "../services/coLoadingFillerCall.service";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 import { coLoadingServiceService as service } from "../services/coLoadingService.service";
 
@@ -174,6 +175,15 @@ export const coLoadingServiceFillers = api(
   },
 );
 
+// Somebody called a customer of the service who was not seen for four weeks (Council Outlay 19, S9): kept beside their name
+// until they book again, and written to the customer's Communication log. For everyone.
+export const coLoadingServiceFillerCalled = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/fillers/called" },
+  async ({ id, customerId, note }: { id: string; customerId: string & MaxLen<36>; note?: string & MaxLen<4000> }): Promise<FillerCalled> => {
+    return coLoadingFillerCallService.called(id, { customerId, note: note ?? "" }, getAuthData()!);
+  },
+);
+
 // A manager sets the service's days at sea and days to the hub (Owl Council 2, S7): every sailing then
 // shows its ETA at the port and the day its cargo is available at the hub. Null takes one off.
 export const coLoadingServiceTransit = api(
@@ -181,6 +191,15 @@ export const coLoadingServiceTransit = api(
   async ({ id, transitDays, hubDays, expected }: { id: string; transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: CoLoadingServiceItem }> => {
     const actor = managers();
     return { service: await service.setTransit(id, transitDays, hubDays, actor.companyID, expected, actor.userID) };
+  },
+);
+
+// A manager sets where customers bring their cargo for the service (Council Outlay 19, S4), as booking confirmations give it; "" takes it off.
+export const coLoadingServiceDeliverTo = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/deliver-to" },
+  async ({ id, deliverTo, expected }: { id: string; deliverTo: string & MaxLen<4000>; expected?: string & MaxLen<4000> }): Promise<{ service: CoLoadingServiceItem }> => {
+    const actor = managers();
+    return { service: await service.setDeliverTo(id, deliverTo, actor.companyID, expected, actor.userID) };
   },
 );
 

@@ -9,6 +9,7 @@ import { useMessages } from "@/lib/toast";
 import { settingsSectionsFor, type SettingsSection } from "../_lib/servicePage";
 import { CloseServiceSection } from "./CloseServiceSection";
 import { CoordinatorsSection } from "./CoordinatorsSection";
+import { DeliverToSection } from "./DeliverToSection";
 import { HandlingAgentSection } from "./HandlingAgentSection";
 import { InlandWeightSection } from "./InlandWeightSection";
 import { NewServiceModal } from "./NewServiceModal";
@@ -65,6 +66,7 @@ export function ServiceSettingsModal({ section, onClose, service }: { section: S
     if (key === "money") return <ServiceMoneySection service={service} />;
     if (key === "inland") return <InlandWeightSection service={service} />;
     if (key === "transit") return <TransitDaysSection service={service} />;
+    if (key === "deliver") return <DeliverToSection service={service} />;
     if (key === "agent") return <HandlingAgentSection service={service} />;
     if (key === "coordinators") return <CoordinatorsSection service={service} />;
     return <CloseServiceSection service={service} />;

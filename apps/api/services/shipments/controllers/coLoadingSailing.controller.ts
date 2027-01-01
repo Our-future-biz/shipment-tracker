@@ -3,7 +3,7 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
 import { requireRole } from "../../../lib/rbac";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMessages, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingDepartureService } from "../services/coLoadingDeparture.service";
 import { coLoadingRollService } from "../services/coLoadingRoll.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
@@ -571,7 +571,7 @@ export const coLoadingSailingNotices = api(
 
 interface SailingNoticesRecordRequest {
   id: string;
-  /** "sailed", "rolled", "left_behind" or "dates_changed" */
+  /** "sailed", "rolled", "left_behind", "dates_changed" or "booking_confirmed" */
   kind: string & MaxLen<20>;
   shipmentIds: string[] & MaxLen<200>;
   /** How they were told: "email", "phone" or "other" */
@@ -579,7 +579,18 @@ interface SailingNoticesRecordRequest {
   note?: string & MaxLen<2000>; // bytes; the service counts the characters
   /** What the list showed of each ticked shipment (its row's told.at and movedAt): a customer told, or a shipment moved on, since then refuses the recording. Left out: nothing is asked. */
   seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] & MaxLen<200>;
+  /** Who the message of a shipment went to, "customer" or "consignee", and the ETA it gave (YYYY-MM-DD). Left out: the customer, and the shipment's own ETA. */
+  told?: { shipmentId: string; party: string; eta?: string }[] & MaxLen<200>;
 }
+
+// What the messages to the customers of these shipments are written from (Council Outlay 19, S3, S4): who each goes to, the
+// language, the contact and the sailing's dates. Writes and sends nothing. For everyone; no money.
+export const coLoadingSailingMessages = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/customer-messages" },
+  async ({ id, kind, shipmentIds }: { id: string; kind: string & MaxLen<20>; shipmentIds: string[] & MaxLen<200> }): Promise<SailingMessages> => {
+    return coLoadingNoticesService.messages(id, kind, shipmentIds, getAuthData()!.companyID);
+  },
+);
 
 // Records that these shipments' customers were told, one customer notice on each shipment. The app sends nothing: it keeps the user's word.
 export const coLoadingSailingNoticesRecord = api(

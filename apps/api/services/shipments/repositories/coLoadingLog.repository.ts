@@ -107,9 +107,12 @@ export const coLoadingLogRepository = {
         loadStateAt: links.loadStateAt,
         shortReason: links.shortReason,
         shortNote: links.shortNote,
+        toConfirm: links.toConfirm,
         estimatedArrival: shipmentTable.estimatedArrival,
         actualArrival: shipmentTable.actualArrival,
         customerId: shipmentTable.customerId,
+        consignee: shipmentTable.consignee,
+        consigneeId: shipmentTable.consigneeId,
         movedToVessel: movedTo.vessel,
         movedToVoyage: movedTo.voyage,
       })
@@ -120,6 +123,35 @@ export const coLoadingLogRepository = {
       .orderBy(asc(shipmentTable.jobNumber), desc(links.createdAt))
       .limit(1000);
     return this.withSailingNow(rows, companyId);
+  },
+
+  /** What a message to the customers of these shipments is written from: the people, the reference, the route and the dates. */
+  async messageShipments(shipmentIds: string[], companyId: string) {
+    if (shipmentIds.length === 0) return [];
+    return db
+      .select({
+        id: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        customer: shipmentTable.customer,
+        customerId: shipmentTable.customerId,
+        customerPic: shipmentTable.customerPic,
+        customerPicContactId: shipmentTable.customerPicContactId,
+        customerReference: shipmentTable.customerReference,
+        consignee: shipmentTable.consignee,
+        consigneeId: shipmentTable.consigneeId,
+        consigneeContact: shipmentTable.consigneeContact,
+        consigneeContactId: shipmentTable.consigneeContactId,
+        pol: shipmentTable.pol,
+        pod: shipmentTable.pod,
+        estimatedDeparture: shipmentTable.estimatedDeparture,
+        actualDeparture: shipmentTable.actualDeparture,
+        estimatedArrival: shipmentTable.estimatedArrival,
+        actualArrival: shipmentTable.actualArrival,
+        etaWarehouse: shipmentTable.etaWarehouse,
+      })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), isNull(shipmentTable.deletedAt)))
+      .orderBy(asc(shipmentTable.jobNumber));
   },
 
   /** The kept changes of these sailings' departure dates, the earliest first: which one a customer was told (lib/coLoadingNotices departureAt). */
@@ -190,6 +222,7 @@ export const coLoadingLogRepository = {
         loadStateAt: links.loadStateAt,
         shortReason: links.shortReason,
         shortNote: links.shortNote,
+        toConfirm: links.toConfirm,
         estimatedArrival: shipmentTable.estimatedArrival,
         actualArrival: shipmentTable.actualArrival,
       })

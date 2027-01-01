@@ -30,6 +30,9 @@ export const coLoadingServiceTable = pgTable(
     // the hub. Null while not known.
     transitDays: integer("transit_days"),
     hubDays: integer("hub_days"),
+    // Where customers bring their cargo for it (Council Outlay 19, S4): an address with its opening hours, as a booking
+    // confirmation gives it. Set by a manager; "" while nobody has, and the message then leaves it out.
+    deliverTo: text("deliver_to").notNull().default(""),
     // The handling agent the service is worked with at the other end - at the origin of an import service, at the
     // destination of an export one: a company of the Customer Database (another service's database, so a bare
     // uuid), set by a manager; null for none. Its accounts (role "agent") get the service's sailings in the agent portal.

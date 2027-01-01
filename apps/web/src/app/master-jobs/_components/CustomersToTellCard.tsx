@@ -7,7 +7,7 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useMasterJobCustomers, useRecordCustomersTold } from "@/hooks/useMasterJobTelling";
 import { noticeNotLoggedWords } from "@/hooks/useShipmentTracking";
 import { apiErrorMessage } from "@/lib/api";
-import { NOTICE_KIND_OPTIONS } from "@/lib/customerDraft";
+import { NOTICE_KIND_LABEL } from "@/lib/customerDraft";
 import { useMessages } from "@/lib/toast";
 import { BTN_BAR, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickOf, tickRefusal, tickStands, toldInput, usualParty, type CustomerToTell, type Party, type Tick } from "../_lib/customersToTell";
@@ -18,7 +18,6 @@ const CHANNELS = [
   { value: "phone", label: "By phone" },
   { value: "other", label: "Another way" },
 ];
-const KIND_LABEL = new Map<string, string>(NOTICE_KIND_OPTIONS.map((o) => [o.value, o.label]));
 
 /**
  * The customers of the master job's shipments in one list (Council Outlay 17, H3): what each was last told and what it is
@@ -181,7 +180,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
                         <button type="button" onClick={() => setWriting(c)} className={BTN_BAR} aria-label={`Write the message for ${c.jobNumber}`}>
                           Write
                         </button>
-                        {isToTell(c) && <span className={`${HINT} block mt-0.5`}>{KIND_LABEL.get(kindToTell(c))}</span>}
+                        {isToTell(c) && <span className={`${HINT} block mt-0.5`}>{NOTICE_KIND_LABEL.get(kindToTell(c))}</span>}
                       </td>
                     </tr>
                   );

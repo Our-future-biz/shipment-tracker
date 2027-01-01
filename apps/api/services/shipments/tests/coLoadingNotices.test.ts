@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedSinceSeen, customerLists, datesChangedRows, departureAt, leftBehindRows, noticeSubject, notToldCount, recordRefusal, rolledRows, sailedRows, sailingsNowOf, sameThingSince, type NoticeLink, type StandingLink, type ToldNotice } from "../lib/coLoadingNotices";
+import { bookedRows, toConfirmCount, changedSinceSeen, customerLists, datesChangedRows, departureAt, leftBehindRows, noticeSubject, notToldCount, recordRefusal, rolledRows, sailedRows, sailingsNowOf, sameThingSince, type NoticeLink, type StandingLink, type ToldNotice } from "../lib/coLoadingNotices";
 
 const at = (iso: string) => new Date(iso);
 const CANCELLED = "Cancelled Shipment";
@@ -203,5 +203,49 @@ describe("whose dates have moved (Council Outlay 19, S2)", () => {
     const toldNow = told("1", "2026-11-23T08:00:00Z", { kind: "dates_changed", subject: "New dates of WEEK 51: departure 12.12.2026, was 05.12.2026" });
     expect(list([link("1")], [was, toldNow], dates("2026-12-12", [first]))).toMatchObject([{ told: { byName: "Jana" }, toldWhat: toldNow.subject }]);
     expect(list([link("1")], [was, toldNow], dates("2026-12-20", [first, change("2026-12-12", "2026-12-20", "2026-11-25T08:00:00Z")]))).toMatchObject([{ told: null, moved: [{ told: "2026-12-12", now: "2026-12-20" }] }]);
+  });
+});
+
+describe("the bookings on a sailing to confirm (Council Outlay 19, S4)", () => {
+  const dates = { departureDate: "2026-12-10", hasSailed: false, changes: [{ from: "2026-12-08", to: "2026-12-10", changedAt: at("2026-11-25T08:00:00Z") }] };
+  const fresh = { toConfirm: true };
+
+  it("asks only for newly linked ones nobody confirmed; the others are listed and not counted", () => {
+    const rows = bookedRows(
+      [link("4", fresh), link("1", fresh), link("2", { toConfirm: false }), link("3", fresh), link("5", { ...fresh, status: CANCELLED }), link("6", { ...fresh, loadState: "short_shipped" }), link("7", { ...fresh, removedAt: at("2026-11-21T08:00:00Z") })],
+      // 3: confirmed since it was linked; 4: on an earlier sailing, before it was linked here.
+      [told("3", "2026-11-21T09:00:00Z"), told("4", "2026-11-19T09:00:00Z")],
+      dates,
+      CANCELLED,
+    );
+    expect(rows.map((r) => [r.jobNumber, r.due, r.told?.byName ?? null])).toEqual([
+      ["CZ1", true, null],
+      ["CZ2", false, null],
+      ["CZ3", false, "Jana"],
+      ["CZ4", true, null],
+    ]);
+    expect(rows[0]!.movedAt).toBe("2026-11-25T08:00:00.000Z");
+    expect(toConfirmCount({ booked: rows })).toBe(2);
+  });
+
+  it("waits for none once the cut-off has passed, and lists none once it has sailed", () => {
+    expect(bookedRows([link("1", fresh)], [], { ...dates, cutoffPassed: true }, CANCELLED)).toMatchObject([{ due: false, told: null }]);
+    expect(bookedRows([link("1", fresh)], [], { ...dates, hasSailed: true }, CANCELLED)).toEqual([]);
+  });
+
+  it("is no customer not told, and a date confirmed that moves by 3 days later is told again", () => {
+    const moved = { ...dates, departureDate: "2026-12-15", changes: [{ from: "2026-12-10", to: "2026-12-15", changedAt: at("2026-11-28T08:00:00Z") }] };
+    const lists = customerLists([link("1", fresh), link("2", fresh)], [told("1", "2026-11-26T09:00:00Z", { kind: "booking_confirmed" })], moved, CANCELLED);
+    expect(lists.booked.map((r) => r.due)).toEqual([false, true]);
+    expect(lists.datesChanged.map((r) => [r.shipmentId, r.moved])).toEqual([["1", [{ what: "Departure", told: "2026-12-10", now: "2026-12-15" }]]]);
+    expect(notToldCount(lists, false)).toBe(1);
+  });
+
+  it("is refused when the departure moved since the list was read, and says what was confirmed", () => {
+    const row = bookedRows([link("1", fresh)], [], dates, CANCELLED)[0]!;
+    expect(noticeSubject("booking_confirmed", "WEEK 51", row)).toBe("Booking confirmed on WEEK 51");
+    expect(changedSinceSeen(["1"], [row], "booking_confirmed", [{ shipmentId: "1", movedAt: row.movedAt }])).toBeNull();
+    expect(changedSinceSeen(["1"], [row], "booking_confirmed", [{ shipmentId: "1" }])).toContain("CZ1");
+    expect(recordRefusal(["9"], [row], "booking_confirmed", [{ shipmentId: "9", jobNumber: "CZ9" }])).toContain("taken off the sailing, cancelled or marked Short-shipped");
   });
 });

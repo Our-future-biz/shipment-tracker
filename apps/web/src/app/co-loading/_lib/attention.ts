@@ -35,6 +35,8 @@ export interface AttentionSailing {
   dangerous?: number;
   /** Customers still to tell: of shipments rolled on from it and, once it has left, of those that sailed. The server's count, as the board's. */
   notTold?: number;
+  /** Bookings still to confirm to the customer before the cut-off (Council Outlay 19, S4). Left out while not known. */
+  toConfirm?: number;
   /** Things on it to put right by hand (Council Outlay 19, T2). The server's count, as the board's. */
   toPutRight?: number;
   /** Its arrival worked out from its departure, and what its Master Job holds, which goes before it. */
@@ -55,6 +57,9 @@ export interface AttentionSailing {
 
 /** The mark for shipments whose customer nobody has told yet (Owl Council 2, S2), counted by shipment; none when all were told, or the count was not read. */
 const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) > 0 ? [{ key: "told", tone: "amber", text: many(s.notTold!, "shipment not told", "shipments not told") }] : []);
+
+/** Bookings nobody has confirmed to the customer yet (Council Outlay 19, S4): a mark of its own, as nothing has gone wrong for them. */
+const toConfirmFlag = (s: AttentionSailing): AttentionFlag[] => ((s.toConfirm ?? 0) > 0 ? [{ key: "confirm", tone: "amber", text: many(s.toConfirm!, "booking to confirm", "bookings to confirm") }] : []);
 
 /** What a step on the sailing could not write (Council Outlay 19, T2): red on every sailing, coming or gone, until each is ticked. */
 const putRightFlag = (s: AttentionSailing): AttentionFlag[] => ((s.toPutRight ?? 0) > 0 ? [{ key: "put-right", tone: "red", text: `${s.toPutRight} to put right by hand` }] : []);
@@ -237,7 +242,7 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   if ((s.cancelled ?? 0) > 0) flags.push({ key: "cancelled", tone: "slate", text: `${many(s.cancelled!, "cancelled shipment", "cancelled shipments")} still linked` });
   if (!s.departureDate) flags.push({ key: "departure", tone: "slate", text: "No departure date" });
   // Rolled on from this sailing, and their customers not told yet (Owl Council 2, S2).
-  flags.push(...notToldFlag(s));
+  flags.push(...notToldFlag(s), ...toConfirmFlag(s));
   return flags;
 }
 

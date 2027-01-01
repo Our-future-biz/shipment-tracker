@@ -22,6 +22,7 @@ import { boardDirectionOf, boardShowOf, coordinatedBy, scopedBoard, todayCounts,
 import { AgentPortalAs } from "../agent/_components/AgentPortalAs";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
+import { AllSchedulesModal } from "./AllSchedulesModal";
 import { AccrualsModal } from "./AccrualsModal";
 import { RefreshFailed } from "./ReadFailed";
 import { SailingsBoard } from "./SailingsBoard";
@@ -42,6 +43,7 @@ export function CoLoadingOverview() {
   const [adding, setAdding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accrualsOpen, setAccrualsOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   // Three views of the same work: the services as tiles, every coming sailing in one table (Council Outlay 14, A6), or the
   // agent portal as a handling agent sees it. Kept in the address (?view=sailings, ?view=agent).
   const router = useRouter();
@@ -119,6 +121,10 @@ export function CoLoadingOverview() {
           </div>
           {/* Settings: the share of a box planned with. Everyone sees it; managers change it. */}
           <div className="flex shrink-0 justify-end gap-2 min-w-[124px] max-sm:min-w-0 max-sm:max-w-full max-sm:flex-wrap max-sm:justify-start">
+            {/* One schedule of all services, for a customer (Council Outlay 19, S5). */}
+            <button type="button" onClick={() => setScheduleOpen(true)} className={BTN}>
+              Schedule to send
+            </button>
             {/* The month-end accrual list finance needs (Owl Council 2, F10): managers only, as all of the money. */}
             {isManager && (
               <button type="button" onClick={() => setAccrualsOpen(true)} className={BTN}>
@@ -251,6 +257,7 @@ export function CoLoadingOverview() {
           return service;
         }}
       />
+      <AllSchedulesModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} services={services} sailings={board?.sailings ?? null} failed={boardFailed} onRetry={refetchBoard} />
     </div>
   );
 }

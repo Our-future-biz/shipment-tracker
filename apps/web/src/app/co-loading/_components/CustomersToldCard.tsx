@@ -10,7 +10,8 @@ import type { interfaces } from "@/lib/api/client";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell } from "../_lib/sailingLog";
+import { CustomerMessagesModal, type MessagesAsked } from "./CustomerMessagesModal";
+import { bookingsToConfirm, notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -28,7 +29,9 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
   const [note, setNote] = useState("");
   // A row that left the list takes its tick with it.
   useEffect(() => setTicked((now) => now.filter((id) => rows.some((r) => r.shipmentId === id))), [rows]);
-  const open = toTell(rows);
+  // A booking linked before confirmations were kept, or moved here, can be confirmed too, but is not waited for.
+  const open = kind === "booking_confirmed" ? rows.filter((r) => r.due) : toTell(rows);
+  const [asking, setAsking] = useState<MessagesAsked | null>(null);
   const allOpenTicked = open.length > 0 && open.every((r) => ticked.includes(r.shipmentId));
 
   // One recording at a time: a double click is one, said once (COL-1952). A ref, as `isPending` only follows a render later.
@@ -68,6 +71,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
   if (rows.length === 0) return <p className={`${EMPTY_STATE} m-0`}>{empty}</p>;
   return (
     <div>
+      <CustomerMessagesModal sailingId={sailingId} asked={asking} onClose={() => setAsking(null)} onRecorded={() => tick(() => [])} />
       <p className={`${HINT} m-0 px-4 pt-3`}>{intro}</p>
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
         <span className="text-[13px] text-slate-700">{ticked.length === 0 ? "Tick the shipments whose customers you told" : ticked.length === 1 ? "1 ticked: told" : `${ticked.length} ticked: told`}</span>
@@ -75,6 +79,9 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
         <Input aria-label="Note for the record" className="!w-[260px]" maxLength={500} placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <Button type="primary" disabled={ticked.length === 0} loading={record.isPending} onClick={save}>
           {asked && toldAgain ? "Record again" : "Record as told"}
+        </Button>
+        <Button disabled={ticked.length === 0} onClick={() => setAsking({ kind, shipmentIds: ticked, at: Date.now() })}>
+          Write the messages
         </Button>
       </div>
       {asked && toldAgain && (
@@ -88,7 +95,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
             <tr>
               <th className={`${TH} w-10`}>
                 <Checkbox
-                  aria-label="Tick all not told yet"
+                  aria-label={kind === "booking_confirmed" ? "Tick all not confirmed yet" : "Tick all not told yet"}
                   checked={allOpenTicked}
                   indeterminate={ticked.length > 0 && !allOpenTicked}
                   disabled={open.length === 0}
@@ -144,8 +151,12 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
                           · {r.told.byName || "somebody"} · {businessDateTime(r.told.at)}
                         </span>
                       </span>
-                    ) : (
+                    ) : kind !== "booking_confirmed" ? (
                       <span className="font-medium text-amber-700">Not told yet</span>
+                    ) : r.due ? (
+                      <span className="font-medium text-amber-700">Not confirmed yet</span>
+                    ) : (
+                      <span className="text-slate-500">Not confirmed</span>
                     )}
                   </td>
                 </tr>
@@ -174,9 +185,18 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
       </SectionCard>
     );
   const open = notToldOf(notices);
+  const toConfirm = bookingsToConfirm(notices);
   return (
     <SectionCard title="Customers to tell" bodyClassName="p-0" extra={open > 0 ? <CountChip count={open} /> : undefined}>
-      <h3 className="m-0 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Sailed</h3>
+      {!notices.hasSailed && notices.booked && (
+        <>
+          <h3 className="m-0 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">
+            Booking confirmations{toConfirm > 0 && <span className="ml-2 normal-case tracking-normal text-amber-700">{toConfirm} to confirm</span>}
+          </h3>
+          <NoticeList kind="booking_confirmed" rows={notices.booked} sailingId={sailingId} intro="The shipments booked on this sailing: confirm to their customers the sailing, the cut-off and where to deliver. “Not confirmed yet” is asked for until the cut-off; shipments moved here, or linked before confirmations were kept, are not asked for." empty="No shipment is booked on this sailing." />
+        </>
+      )}
+      <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Sailed</h3>
       {notices.hasSailed ? (
         <NoticeList kind="sailed" rows={notices.sailed} sailingId={sailingId} intro="The sailing has left: record which customers were told their cargo sailed. Listed are the shipments marked Loaded on Linked shipments." empty="No shipment on this sailing is marked Loaded." />
       ) : (
@@ -189,7 +209,7 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
       <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Dates changed</h3>
       <NoticeList kind="dates_changed" rows={notices.datesChanged ?? []} sailingId={sailingId} intro="These customers were told another departure or ETA, 3 days or more away from the one now: record which were told the new one. It goes to the customer's Communication log too." empty="No customer was told a date that has moved by 3 days or more since." />
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
-        The app sends nothing: it records your word that the customer was told, on each shipment&apos;s own Tracking tab. To write the message, open the shipment and use Tell the customer.
+        The app sends nothing: it records your word that the customer was told, on each shipment&apos;s own Tracking tab. Write the messages prepares one text per customer, for the ticked shipments.
       </p>
     </SectionCard>
   );

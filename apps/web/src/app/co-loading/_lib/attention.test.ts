@@ -368,3 +368,11 @@ describe("a sailing that has arrived, and what is to be put right by hand (Counc
     expect(sailingAttention(sailing({ toPutRight: 0 }), TODAY)).toEqual([]);
   });
 });
+
+describe("bookings to confirm (Council Outlay 19, S4)", () => {
+  it("is a mark of its own on a sailing to come, and none on one that left", () => {
+    const s = { cutoffDate: null, departureDate: "2026-12-10", toConfirm: 2, notTold: 1 };
+    expect(sailingAttention(s, TODAY).map((f) => f.text)).toEqual(expect.arrayContaining(["1 shipment not told", "2 bookings to confirm"]));
+    expect(sailingAttention({ ...s, toConfirm: 0 }, TODAY).map((f) => f.key)).not.toContain("confirm");
+  });
+});

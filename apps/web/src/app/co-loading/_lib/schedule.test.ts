@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookableSailings, missingDaysWords, SCHEDULE_NOTE, SCHEDULE_NOTE_IMPORT, scheduleFileName, scheduleNote, scheduleOf, scheduleText, scheduleView } from "./schedule";
+import { allSchedules, schedulesText, bookableSailings, missingDaysWords, SCHEDULE_NOTE, SCHEDULE_NOTE_IMPORT, scheduleFileName, scheduleNote, scheduleOf, scheduleText, scheduleView } from "./schedule";
 import { buildSchedulePdf } from "./schedulePdf";
 import { arrivalWords, transitWords } from "./sailings";
 
@@ -48,6 +48,8 @@ describe("the schedule", () => {
   it("gives each sailing's cut-off, departure, ETA and the day at the hub - no room, no money", () => {
     const s = scheduleOf("Import from Shanghai", [sailing("WEEK 50", "2026-12-10")], today, fmt);
     expect(s).toEqual({
+      language: "en",
+      service: "Import from Shanghai",
       title: "Import from Shanghai — sailing schedule",
       route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)",
       rowRoutes: false,
@@ -159,5 +161,46 @@ describe("the schedule's footnote (Council Outlay 19, S5)", () => {
     expect(scheduleNote(" Import ")).toBe(SCHEDULE_NOTE_IMPORT);
     expect(scheduleNote(undefined)).toBe(SCHEDULE_NOTE);
     expect(scheduleText(scheduleOf("X", [], "2026-11-26", (d) => d, "import")).split("\n").at(-1)).toBe("Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our agent's warehouse at origin.");
+  });
+});
+
+describe("the schedule in Czech, and of all services (Council Outlay 19, S5)", () => {
+  const today = "2026-11-26";
+  const fmt = (d: string) => d.split("-").reverse().join(".");
+  const services = [
+    { id: "imp", name: "Import ze Šanghaje", direction: "import" },
+    { id: "exp", name: "Export", direction: "export" },
+    { id: "old", name: "Zavřená", direction: "export", closedAt: "2026-11-01" },
+    { id: "none", name: "Bez odjezdu", direction: "export" },
+  ];
+  const all = [{ ...sailing("WEEK 50", "2026-12-10"), serviceId: "imp" }, { ...sailing("WEEK 49", "2026-12-03", { cutoffDate: "2026-11-30" }), serviceId: "exp" }, { ...sailing("WEEK 50", "2026-12-10"), serviceId: "old" }];
+
+  it("is written in Czech whole: the title, each line and the footnote by direction", () => {
+    const text = scheduleText(scheduleOf("Import", [sailing("WEEK 50", "2026-12-10")], today, fmt, "import", "cs"));
+    expect(text).toContain("Import — harmonogram odjezdů");
+    expect(text).toContain("WEEK 50: náklad do 01.12.2026, odjezd 10.12.2026, ETA 21.12.2026, v hubu od 24.12.2026");
+    expect(text).toContain("ve skladu našeho agenta");
+    expect(text).not.toMatch(/cargo|departure|warehouse|As of/);
+    expect(scheduleText(scheduleOf("X", [], today, fmt, "export", "cs"))).toContain("není k rezervaci otevřený žádný odjezd");
+  });
+
+  it("puts every open service with something to book under its own name, route and footnote", () => {
+    const { toSend, nothing } = allSchedules(services, all, today, fmt, "en");
+    expect(toSend.map((s) => s.id)).toEqual(["imp", "exp"]);
+    expect(nothing).toEqual(["Bez odjezdu"]);
+    const text = schedulesText(toSend.map((s) => s.schedule));
+    expect(text.split("\n").slice(0, 4)).toEqual(["Sailing schedule", "As of 26.11.2026", "", "Import ze Šanghaje"]);
+    expect(text.match(/As of/g)).toHaveLength(1);
+    expect(text.indexOf("agent's warehouse")).toBeLessThan(text.indexOf("\nExport\n"));
+    expect(text).toContain("must be at our warehouse");
+    // One alone reads as its own.
+    expect(schedulesText([toSend[0]!.schedule])).toBe(scheduleText(toSend[0]!.schedule));
+    expect(schedulesText([])).toBe("");
+  });
+
+  it("goes onto more pages when there are many services", () => {
+    const one = allSchedules(services, all, today, fmt, "cs").toSend[0]!.schedule;
+    expect(buildSchedulePdf([one, one]).getNumberOfPages()).toBe(1);
+    expect(buildSchedulePdf(Array.from({ length: 12 }, () => one)).getNumberOfPages()).toBeGreaterThan(1);
   });
 });
