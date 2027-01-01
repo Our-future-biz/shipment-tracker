@@ -174,13 +174,13 @@ class CoLoadingRollService {
    * that does not sail in the box would get its ATD through the Master Job and keep its share of the
    * box's costs. Leaving the Master Job is held to each house's own rule before anything is taken off.
    * Removed from a sailing that has left, a shipment in no Master Job then gives back the day it left
-   * as its ATD (Review R1-M1).
+   * as its ATD (Review R1-M1). `withSailing`: the sailing is being cancelled (coLoadingCancel.service).
    */
-  async remove(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
-    return this.kept(sailingId, await this.removeNow(sailingId, asked, reason, leaveMasterJob, actor, single), actor);
+  async remove(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false, withSailing = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
+    return this.kept(sailingId, await this.removeNow(sailingId, asked, reason, leaveMasterJob, actor, single, withSailing), actor);
   }
 
-  private async removeNow(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single: boolean): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
+  private async removeNow(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single: boolean, withSailing: boolean): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
     const shipmentIds = asStored(asked);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     // Read before they leave the sailing: once off it, they are not its shipments. Always - it may be set to Departed meanwhile.
@@ -197,7 +197,7 @@ class CoLoadingRollService {
     const inBox = hub.size > 0 ? facts : [];
     const stuffed = stuffedRefusal(inBox, hub, "removed");
     if (stuffed) throw APIError.failedPrecondition(stuffed);
-    const removed = single ? (await coLoadingSailingService.unlinkShipment(sailingId, shipmentIds[0] ?? "", actor, reason), 1) : (await coLoadingSailingService.unlinkShipments(sailingId, shipmentIds, actor, reason)).removed;
+    const removed = single ? (await coLoadingSailingService.unlinkShipment(sailingId, shipmentIds[0] ?? "", actor, reason), 1) : (await coLoadingSailingService.unlinkShipments(sailingId, shipmentIds, actor, reason, withSailing)).removed;
     await coLoadingAgentRecordService.weDid(sailingId, "out", shipmentIds, (jobs) => ({ text: sentences(`Taken out of the box: ${jobs}`, reason?.trim() ? `Reason: ${reason.trim()}` : ""), agentText: `Taken out of the box: ${jobs}` }), actor);
     const answer = { removed, leftMasterJob: 0, notes: [] as string[] };
     const planned = plannedNote(inBox, hub);

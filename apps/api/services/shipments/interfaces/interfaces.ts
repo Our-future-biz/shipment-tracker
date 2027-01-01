@@ -3797,6 +3797,9 @@ export interface CoLoadingSettings {
   /** The steps of a sailing's checklist on an import service, and on an export one (Council Outlay 14, C5). */
   checklistImport: string[];
   checklistExport: string[];
+  /** When those steps are due (Council Outlay 19, K13): a line for each step that has a day. */
+  checklistImportDue: ChecklistDue[];
+  checklistExportDue: ChecklistDue[];
   /**
    * The day the waiting lists count from, YYYY-MM-DD (Owl Council 2, L3): a shipment made before it
    * waits for no box, unless it was on a sailing and was taken off it. Null while none is set: every
@@ -3817,6 +3820,16 @@ export interface CoLoadingHistoryEntry {
   text: string;
 }
 
+/** When a step of the checklist is due: so many days (0 to 60) before or after the sailing's own day. */
+export interface ChecklistDue {
+  step: string;
+  days: number;
+  /** "before" or "after". */
+  side: string;
+  /** "cutoff", "departure" or "eta". */
+  from: string;
+}
+
 /** One step of a sailing's checklist. */
 export interface SailingChecklistItem {
   step: string;
@@ -3825,6 +3838,10 @@ export interface SailingChecklistItem {
   doneAt: string | null;
   /** Ticked on this sailing, but no longer a step of the company's list: shown until it is unticked. */
   offList?: true;
+  /** When it is due in words, and the day itself; the day null while the sailing's own day is not known. Left out for a step with no due day. */
+  due?: { words: string; day: string | null };
+  /** Not ticked, and its day has passed. */
+  overdue?: true;
 }
 
 /** One thing that happened to a sailing. No money. */
@@ -3898,6 +3915,8 @@ export interface SailingNoticeRow {
   movedTo?: string;
   reason?: string;
   movedAt?: string;
+  /** For a rolled one: the sailing was cancelled and it went to the waiting list (Council Outlay 19, K14); `movedTo` is then the sailing it is on since, "" while it waits. */
+  sailingCancelled?: true;
   /** For changed dates (Council Outlay 19, S2): what moved since the customer was told, the day told and the day now (YYYY-MM-DD). `movedAt` is then when the departure was changed last. */
   moved?: { what: "Departure" | "ETA"; told: string; now: string }[];
   /** For bookings: still to be confirmed to the customer, while cargo can come in. Not set for one moved here, nor one linked before confirmations were kept. */
@@ -4086,7 +4105,11 @@ export interface CoLoadingSailingItem {
    */
   inHub?: { missing: number; of: number };
   /** On the board and its own page: the steps of its checklist ticked, of all (Council Outlay 19, K11); left out when not read. */
-  checklist?: { done: number; of: number };
+  checklist?: { done: number; of: number; overdue?: string[] };
+  /** Of shipments loaded in part: how many colli stayed behind with nobody having said where they went (Council Outlay 19, W4); left out when none. */
+  restOpen?: number;
+  /** The sailing was cancelled (K14): it is off the board, the schedule and the quotes, and nothing of it is changed any more. */
+  cancellation?: { at: string; byName: string; reason: string };
   /**
    * On its own page (Council Outlay 19, K3): a stage others have reported already - Arrived, as its Master Job holds the
    * arrival day; Devanned, as our warehouse has stripped its containers - with why, in words. A person sets it.
@@ -4228,6 +4251,8 @@ export interface CoLoadingBoard {
    * S1-09). Left out by an older API.
    */
   slippedBefore?: { serviceId: string; sailings: number }[];
+  /** Cancelled sailings (Council Outlay 19, K14) with customers still to tell, or something to put right by hand; left out when none. */
+  cancelledToTell?: CancelledSailing[];
 }
 
 /**
@@ -4361,7 +4386,7 @@ export interface SailingRemovedShipment {
   removedAt: string;
   /** Who took it off, as named then; "" for one taken off before this was recorded. */
   removedByName: string;
-  /** "removed" by hand, "moved" to another sailing, "shipment_deleted" when the shipment itself was deleted, "" when not recorded. */
+  /** "removed" by hand, "moved" to another sailing, "cancelled" when the sailing was cancelled, "shipment_deleted" when the shipment itself was deleted, "" when not recorded. */
   reason: string;
   /** The reason typed when it was moved, or when it was taken off a sailing no longer Open; "" otherwise. */
   note: string;
@@ -4395,6 +4420,8 @@ export interface BoxFill {
   missing: number;
   /** Handling agents' bookings that wait for us and are counted in the percentages, not among the shipments; left out when none. */
   waiting?: number;
+  /** Containers over a limit of their own (Council Outlay 19, W5), while the sailing's together may be within theirs; left out when none. */
+  containersOver?: number;
 }
 
 /** How a box's meter stands: room left, nearly full, over its limit, or beyond what the box can ever take. */
@@ -4414,6 +4441,73 @@ export interface BoxMeter {
   state: BoxMeterState;
   /** The part of used that handling agents' waiting bookings take; left out when none. */
   waiting?: number;
+  /**
+   * On a volume meter with cargo nothing may stand on (Council Outlay 19, W8): the volume used with that cargo counted to
+   * the roof, and its share of the limit. A figure to read; nothing is judged by it.
+   */
+  nonStackable?: { cbm: number; pct: number };
+}
+
+/** One container of a sailing with several, once the Master Job names who is in which (Council Outlay 19, W5). */
+export interface ContainerFill {
+  /** As the Master Job has it; "" while it has no number yet. */
+  containerNumber: string;
+  containerType: string;
+  volume: BoxMeter | null;
+  weight: BoxMeter | null;
+  shipments: number;
+  /** The job numbers in it and in another container too, whose part in this one nobody gave: not in its meters. */
+  partUnknown: string[];
+}
+
+/** The rest of a shipment loaded in part (Council Outlay 19, W4): a note beside the box, nothing is counted by it. */
+export interface RestOfShipment {
+  /** How many colli did not go in. */
+  colli: number;
+  /** Null while it is open: nobody has said, or the sailing they said is gone. */
+  decision: "sailing" | "other_way" | "not_coming" | null;
+  /** With "sailing": which one. */
+  sailing?: { id: string; name: string };
+  /** It was to go on a sailing that is not there any more: open again. */
+  sailingGone?: true;
+  note: string;
+  byName: string;
+  /** ISO; null while it is open. */
+  at: string | null;
+}
+
+/** The rest of a shipment that sails on another sailing, said to come on this one. */
+export interface RestComing {
+  shipmentId: string;
+  jobNumber: string;
+  colli: number;
+  fromSailingId: string;
+  /** "WEEK 51". */
+  from: string;
+}
+
+/** A sailing that was cancelled, for its service's page and the board. */
+export interface CancelledSailing {
+  id: string;
+  serviceId: string;
+  /** "WEEK 51". */
+  name: string;
+  cutoffDate: string | null;
+  departureDate: string | null;
+  cancelledAt: string;
+  byName: string;
+  reason: string;
+  /** How many customers are still to tell, and how much is to be put right by hand on it; each left out when it could not be counted. */
+  notTold?: number;
+  toPutRight?: number;
+}
+
+/** What came of cancelling a sailing. */
+export interface SailingCancelResult {
+  /** The shipments put on the other sailing, and those sent to the waiting list. */
+  moved: number;
+  waiting: number;
+  notes: string[];
 }
 
 /** A handling agent's booking waiting in a box, as our people see it: no money. */
@@ -4535,6 +4629,8 @@ export interface BoxUtilizationRow {
   hubFromWarehouse?: true;
   /** Why it was left behind, or how many of its colli were loaded, in words: "No space: 3 pallets too high", "6 of 10 colli"; "" or left out for neither. */
   loadNote?: string;
+  /** Loaded in part: the colli that stayed behind, and where they went (Council Outlay 19, W4). Left out for any other. */
+  rest?: RestOfShipment;
   /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
   dangerousSinceLinked?: boolean;
   /**
@@ -4637,6 +4733,13 @@ export interface BoxUtilization {
   rows: BoxUtilizationRow[];
   /** Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none. */
   waiting?: BoxWaitingBooking[];
+  /**
+   * On the sailing's own utilization read only (Council Outlay 19, W5): each container's own meters, where the Master Job
+   * names which shipment is in which, and the job numbers it names in none. Left out otherwise: the meters above are of all together.
+   */
+  perContainer?: { containers: ContainerFill[]; notPlaced: string[] };
+  /** The same read: rests of shipments on other sailings said to come on this one (W4). In no figure. */
+  restsComing?: RestComing[];
   /**
    * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
    * answer (Owl Council 2, T14).

@@ -32,8 +32,9 @@ const KINDS_ASKED = "Say what the customers were told: that the cargo is booked,
 // customerNotice.service keeps), so it stands on the shipment's Tracking tab too. For everyone; the
 // app sends nothing.
 class CoLoadingNoticesService {
+  /** A cancelled one too (Council Outlay 19, K14): its customers are told all the same. */
   private async sailing(id: string, companyId: string) {
-    const row = await sailingRepo.get(id, companyId);
+    const row = await sailingRepo.getKept(id, companyId);
     if (!row) throw APIError.notFound("Sailing not found");
     return row;
   }

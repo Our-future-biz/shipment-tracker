@@ -157,10 +157,22 @@ export class CoLoadingSailingCargo {
     return (await this.boxShipmentsOf([sailingId], companyId)).get(sailingId) ?? [];
   }
 
+  /** The shipments loaded in part on another live sailing whose rest was said to come on this one (Council Outlay 19, W4). */
+  async restsSaidFor(sailingId: string, companyId: string): Promise<{ shipmentId: string; jobNumber: string; loadedColli: number | null; fromSailingId: string; vessel: string; voyage: string }[]> {
+    return db
+      .select({ shipmentId: shipmentTable.id, jobNumber: shipmentTable.jobNumber, loadedColli: links.loadedColli, fromSailingId: sailings.id, vessel: sailings.vessel, voyage: sailings.voyage })
+      .from(links)
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, links.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .innerJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .where(and(eq(links.companyId, companyId), eq(links.restSailingId, sailingId), eq(links.restDecision, "sailing"), eq(links.loadState, "loaded"), isNull(links.deletedAt)))
+      .orderBy(asc(shipmentTable.jobNumber));
+  }
+
   /** The same for several sailings at once, by sailing: three reads whatever the number of sailings. */
   async boxShipmentsOf(sailingIds: string[], companyId: string): Promise<Map<string, LinkedCargo[]>> {
     const bySailing = new Map<string, LinkedCargo[]>();
     if (sailingIds.length === 0) return bySailing;
+    const restOn = alias(sailings, "rest_on");
     const rows = await db
       .select({
         sailingId: links.sailingId,
@@ -197,6 +209,15 @@ export class CoLoadingSailingCargo {
         shortReason: links.shortReason,
         shortNote: links.shortNote,
         loadedColli: links.loadedColli,
+        // Where the rest of it went (Council Outlay 19, W4): its sailing named while that one is live.
+        restDecision: links.restDecision,
+        restSailingId: links.restSailingId,
+        restNote: links.restNote,
+        restByName: links.restByName,
+        restAt: links.restAt,
+        restOnId: restOn.id,
+        restOnVessel: restOn.vessel,
+        restOnVoyage: restOn.voyage,
         dangerousAtLink: links.dangerousAtLink,
         pcs: shipmentTable.pcs,
         totalWeightTons: shipmentTable.totalWeightTons,
@@ -204,11 +225,13 @@ export class CoLoadingSailingCargo {
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .leftJoin(restOn, and(eq(restOn.id, links.restSailingId), eq(restOn.companyId, companyId), isNull(restOn.deletedAt)))
       .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)));
     if (rows.length === 0) return bySailing;
     const cargoOf = await this.cargoLinesOf(rows.map((r) => r.id), companyId);
-    for (const { sailingId, ...r } of rows) {
-      const shipment = { ...r, ...cargoOf(r.id) };
+    for (const { sailingId, restDecision, restSailingId, restNote, restByName, restAt, restOnId, restOnVessel, restOnVoyage, ...r } of rows) {
+      const rest = restDecision ? { rest: { restDecision, restSailingId, restNote, restByName, restAt, restSailing: restOnId ? [restOnVessel, restOnVoyage].filter(Boolean).join(" ") || "another sailing" : null } } : {};
+      const shipment = { ...r, ...rest, ...cargoOf(r.id) };
       const list = bySailing.get(sailingId);
       if (list) list.push(shipment);
       else bySailing.set(sailingId, [shipment]);

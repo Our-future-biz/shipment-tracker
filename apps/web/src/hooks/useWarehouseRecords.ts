@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { isUuid } from "@/lib/uuid";
 import { afterSealToMasterJob, gateKeys, invalidateAfterGateEvent, warehouseRecordKeys } from "./warehouseKeys";
 
 export type WarehouseContainer = interfaces.WarehouseContainerItem;
@@ -190,6 +191,12 @@ export type CustomsUnloadRequest = Parameters<typeof api.warehouse.warehouseCont
 
 const CONTAINERS_KEY = warehouseRecordKeys.of("containers");
 export const containerKey = (id: string) => [...CONTAINERS_KEY, id];
+
+/** The loading plan of a container's box (Council Outlay 19, W7), to read only: for the floor too. Read anew each time its page opens. */
+export const useContainerLoadingPlan = (id: string) => {
+  const query = useQuery({ queryKey: [...containerKey(id), "loading-plan"], queryFn: () => w.warehouseContainerLoadingPlan(id), enabled: isUuid(id), staleTime: 0, refetchOnWindowFocus: true });
+  return { found: query.data ?? null, isLoading: query.isLoading, error: query.error, refetch: query.refetch };
+};
 
 /**
  * One container with its houses: the stuffing plan (export) or the stripping tally (import), its

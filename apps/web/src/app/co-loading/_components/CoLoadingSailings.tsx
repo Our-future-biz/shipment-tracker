@@ -181,7 +181,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     </Link>{" "}
                     <SailingStagePill sailing={s} />
                     {/* Left behind and still on it, as the board says it (COL-1022). */}
-                    {onTheWater(s) ? <AttentionChips flags={waterAttention(s, today)} /> : <AttentionChips flags={sailingAttention(s, today).filter((f) => f.key === "put-right")} />}
+                    {onTheWater(s) ? <AttentionChips flags={waterAttention(s, today)} /> : <AttentionChips flags={sailingAttention(s, today).filter((f) => ["put-right", "container-over", "rest", "overdue"].includes(f.key))} />}
                     {/* A box still open past its dates, as the board says it (Council Outlay 18, H8). */}
                     {stageBehind(s, today) && <AttentionChips flags={sailingAttention(s, today).filter((f) => f.key === "stage")} />}
                     {!!s.agentBookings && (

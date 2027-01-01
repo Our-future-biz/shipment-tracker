@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const sailings = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), linksForDeparture: vi.fn() }));
+const sailings = vi.hoisted(() => ({ get: vi.fn(), getKept: vi.fn(), shipmentFacts: vi.fn(), linksForDeparture: vi.fn() }));
 const services = vi.hoisted(() => ({ requireOpen: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
 const todos = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), setDone: vi.fn() }));
@@ -27,6 +27,7 @@ const BILLING = "Billing [IMP]";
 beforeEach(() => {
   vi.resetAllMocks();
   sailings.get.mockResolvedValue({ id: SAILING, serviceId: "svc" });
+  sailings.getKept.mockResolvedValue({ id: SAILING, serviceId: "svc" });
   sailings.shipmentFacts.mockResolvedValue([
     { id: A, jobNumber: "CZ1", status: "Customs Clearance Pending [IMP]" },
     { id: B, jobNumber: "CZ2", status: BILLING },
@@ -68,7 +69,7 @@ describe("To put right by hand", () => {
     expect(await todo.setDone(SAILING, A, true, USER)).toEqual([{ id: A, text: "CZ1: not written", byName: "Eva", at: "2026-12-01T08:00:00.000Z", done: { byName: "Jana", at: "2026-12-02T08:00:00.000Z" } }]);
     todos.setDone.mockResolvedValue(false);
     await expect(todo.setDone(SAILING, A, true, USER)).rejects.toMatchObject({ code: "not_found" });
-    sailings.get.mockResolvedValue(null);
+    sailings.getKept.mockResolvedValue(null);
     await expect(todo.list(SAILING, COMPANY)).rejects.toMatchObject({ code: "not_found" });
   });
 });

@@ -51,6 +51,10 @@ export interface AttentionSailing {
   shortShipped?: number;
   /** As its cut-off comes: how much of its cargo is not in the hub, of all that is to go (Council Outlay 19, K6). Left out while not known. */
   inHub?: { missing: number; of: number } | null;
+  /** The steps of its checklist whose due day has passed (Council Outlay 19, K13). The server's judgement. */
+  checklist?: { overdue?: string[] };
+  /** Colli of shipments loaded in part that stayed behind, with nobody having said where they went (W4). The server's count. */
+  restOpen?: number;
   /** Its service's direction, import | export: an Arrived export box is off the water (onTheWater). Left out while not known. */
   direction?: string | null;
   /**
@@ -68,6 +72,15 @@ const toConfirmFlag = (s: AttentionSailing): AttentionFlag[] => ((s.toConfirm ??
 
 /** What a step on the sailing could not write (Council Outlay 19, T2): red on every sailing, coming or gone, until each is ticked. */
 const putRightFlag = (s: AttentionSailing): AttentionFlag[] => ((s.toPutRight ?? 0) > 0 ? [{ key: "put-right", tone: "red", text: `${s.toPutRight} to put right by hand` }] : []);
+
+/** Steps of the checklist past their due day (Council Outlay 19, K13): amber only, no bell. */
+const overdueFlag = (s: AttentionSailing): AttentionFlag[] => {
+  const late = s.checklist?.overdue ?? [];
+  return late.length > 0 ? [{ key: "overdue", tone: "amber", text: late.length === 1 ? `Overdue: ${late[0]}` : `${late.length} checklist steps overdue` }] : [];
+};
+
+/** Colli left behind by shipments loaded in part (W4): said on every sailing, coming or gone, until somebody says where they went. */
+const restFlag = (s: AttentionSailing): AttentionFlag[] => ((s.restOpen ?? 0) > 0 ? [{ key: "rest", tone: "amber", text: `${s.restOpen} colli left: say where` }] : []);
 
 /**
  * A sailing still at Departed though it has arrived (Council Outlay 19, K3), or should have: by the arrival day its Master Job
@@ -199,7 +212,7 @@ export const onTheWater = (s: Pick<AttentionSailing, "stage" | "direction">): bo
 export function waterAttention(s: AttentionSailing, today: string): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
   if ((s.shortShipped ?? 0) > 0) flags.push({ key: "short", tone: "red", text: `${many(s.shortShipped!, "short-shipped shipment", "short-shipped shipments")} still on it` });
-  return [...screeningHitFlag(s), ...putRightFlag(s), ...flags, ...arrivedFlag(s, today), ...notToldFlag(s)];
+  return [...screeningHitFlag(s), ...putRightFlag(s), ...flags, ...restFlag(s), ...arrivedFlag(s, today), ...overdueFlag(s), ...notToldFlag(s)];
 }
 
 /**
@@ -230,12 +243,12 @@ const exportMrnFlag = (s: AttentionSailing, today: string): AttentionFlag[] => {
  * there (waterAttention): a party that matched in screening, short-shipped cargo still on it and
  * customers not told - so its own page says what the board says. Off the water - Devanned, or an
  * export box that has Arrived - it is off the board and its work here is done: only a match in
- * screening and what is to be put right by hand stay. A late one (stageBehind) says so first and keeps its other marks until it is set to
+ * screening, what is to be put right by hand, colli left behind and overdue checklist steps stay. A late one (stageBehind) says so first and keeps its other marks until it is set to
  * Departed: its box may still be loaded.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
   const late = stageBehind(s, today);
-  if (!late && sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s, today) : [...screeningHitFlag(s), ...putRightFlag(s)];
+  if (!late && sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s, today) : [...screeningHitFlag(s), ...putRightFlag(s), ...restFlag(s), ...overdueFlag(s)];
   const flags: AttentionFlag[] = [];
   // Its date has passed and its stage was not moved on (C3); with no departure date, its cut-off has. Red: until its date
   // or its stage is moved, no quote offers it, and past its departure date nothing can be moved onto it (Owl Council 2, L5).
@@ -244,7 +257,9 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });
-  flags.push(...cutoffFlag(s, today, late && !s.departureDate));
+  // Together within the limits, and one of its containers over its own (Council Outlay 19, W5).
+  if (!over && (fill?.containersOver ?? 0) > 0) flags.push({ key: "container-over", tone: "amber", text: fill!.containersOver === 1 ? "1 container over its own limit" : `${fill!.containersOver} containers over their own limit` });
+  flags.push(...cutoffFlag(s, today, late && !s.departureDate), ...overdueFlag(s), ...restFlag(s));
   // What the handling agent booked in this box and waits for (Council Outlay 19, K4).
   if ((fill?.waiting ?? 0) > 0) flags.push({ key: "agent", tone: "amber", text: many(fill!.waiting!, "agent booking to answer", "agent bookings to answer") });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });

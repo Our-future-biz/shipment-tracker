@@ -62,7 +62,7 @@ export function useCoLoadingSettings() {
   });
   // The steps of the sailings' checklist, for import or for export services: every sailing's checklist is read again.
   const saveChecklist = useMutation({
-    mutationFn: (input: { direction: "import" | "export"; steps: string[]; expected?: string[] }) => api.shipments.coLoadingSettingsChecklist(input),
+    mutationFn: (input: { direction: "import" | "export"; steps: string[]; expected?: string[]; due?: interfaces.ChecklistDue[]; expectedDue?: interfaces.ChecklistDue[] }) => api.shipments.coLoadingSettingsChecklist(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
   // The day the waiting lists count from (Owl Council 2, L3): the board's waiting counts and every waiting list are read again.
@@ -180,6 +180,17 @@ export function useCoLoadingService(id: string) {
     error: query.error,
     refetch: query.refetch,
   };
+}
+
+/** A service's cancelled sailings, the last one first (Council Outlay 19, K14): read once its list is opened. */
+export function useCancelledSailings(serviceId: string) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "cancelled-sailings", serviceId],
+    queryFn: () => api.shipments.coLoadingCancelledSailings(serviceId),
+    enabled: isUuid(serviceId),
+    staleTime: 0,
+  });
+  return { cancelled: query.data?.data ?? [], isError: query.isLoadingError, error: query.error, refetch: query.refetch };
 }
 
 /**

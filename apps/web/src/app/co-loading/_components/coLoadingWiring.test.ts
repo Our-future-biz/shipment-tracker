@@ -219,7 +219,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   it("the schedule says its reading and failed states, and the sailing's header the carrier's ETA (Test Council S2-10, S2-12)", () => {
     expect(source("ScheduleModal.tsx")).toMatch(/const view = scheduleView\(\{ isLoading, isError \}, schedule\)/);
     const page = source("CoLoadingSailingPage.tsx");
-    expect(page).toMatch(/const arrival = sailing \? arrivalWords\(sailing, formatDate, masterJob\?\.masterJob\) : ""/);
+    expect(page).toMatch(/const arrival = sailing && !cancelled \? arrivalWords\(sailing, formatDate, masterJob\?\.masterJob\) : ""/);
   });
 
   it("the sailing's header takes the board's counts from the sailing's own read, and asks for no customer notices to count them again (Owl Council 2, S2, L6)", () => {
@@ -591,5 +591,12 @@ describe("the morning view (Council Outlay 19, step 3)", () => {
   it("puts no button in a tile, which is a link itself", () => {
     expect(source("CoLoadingOverview.tsx")).not.toMatch(/onMissing/);
     expect(source("SailingsBoard.tsx").match(/onMissing=/g)).toHaveLength(1);
+  });
+
+  // Found in the browser (Council Outlay 19, step 10): the plan of a box showed a floor account the office's whole menu, and
+  // the service's list did not say that a container was over its own limit.
+  it("shows a floor account its box's loading plan with no office menu, and a container over its own limit on the service's list", () => {
+    expect(readFileSync(join(__dirname, "../../AppShell.tsx"), "utf8")).toMatch(/isAgentAccount\(user\) \|\| isWarehouseHand\(user\) \|\| FULL_SCREEN_PATHS/);
+    expect(source("CoLoadingSailings.tsx")).toContain('["put-right", "container-over", "rest", "overdue"]');
   });
 });

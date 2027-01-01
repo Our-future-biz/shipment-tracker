@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
-import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
+import type { ChecklistDue, CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
 import type { FillerCalled, ServiceFillers } from "../lib/coLoadingFillers";
 import type { ServiceMonths } from "../lib/coLoadingMonths";
 import { coLoadingFillerCallService } from "../services/coLoadingFillerCall.service";
@@ -104,11 +104,12 @@ export const coLoadingSettingsSet = api(
 );
 
 // A manager sets the steps of the sailings' checklist, for "import" or for "export" services (at most 15 steps of 60 characters:
-// said in words by cleanChecklist; the wider limits here only stop a flood).
+// said in words by cleanChecklist; the wider limits here only stop a flood). `due`: the day each step is due by (Council Outlay 19, K13);
+// left out, the days stay as they are.
 export const coLoadingSettingsChecklist = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/settings/checklist" },
-  async ({ direction, steps, expected }: { direction: string & MaxLen<10>; steps: (string & MaxLen<2000>)[] & MaxLen<500>; expected?: (string & MaxLen<2000>)[] & MaxLen<500> }): Promise<CoLoadingSettings> => {
-    return service.saveChecklist(direction, steps, managers(), expected);
+  async ({ direction, steps, expected, due, expectedDue }: { direction: string & MaxLen<10>; steps: (string & MaxLen<2000>)[] & MaxLen<500>; expected?: (string & MaxLen<2000>)[] & MaxLen<500>; due?: ChecklistDue[] & MaxLen<100>; expectedDue?: ChecklistDue[] & MaxLen<100> }): Promise<CoLoadingSettings> => {
+    return service.saveChecklist(direction, steps, managers(), expected, due, expectedDue);
   },
 );
 

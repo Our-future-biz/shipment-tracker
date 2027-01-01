@@ -9,23 +9,13 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, HINT } from "@/styles/ui";
+import { dueOnSailing } from "../_lib/checklistDue";
 import { checklistCount, logEditing } from "../_lib/sailingLog";
 import { AgentRecordCard } from "./AgentRecordCard";
 import { CustomersToldCard } from "./CustomersToldCard";
 import { RefreshFailed } from "./ReadFailed";
+import { SailingHistoryCard } from "./SailingHistoryCard";
 import { SailingTodoCard } from "./SailingTodoCard";
-
-/** The dot before a history line, by what happened. */
-const KIND_DOT: Record<string, string> = {
-  created: "bg-slate-400",
-  changed: "bg-indigo-400",
-  stage: "bg-indigo-600",
-  note: "bg-slate-400",
-  check: "bg-emerald-500",
-  linked: "bg-emerald-500",
-  moved: "bg-amber-500",
-  removed: "bg-red-400",
-};
 
 // A sailing's "Checklist and history" (Council Outlay 14, C5): the steps the box goes through, each
 // ticked with who and when; a free note for whoever takes the box over; and one list of everything
@@ -92,11 +82,17 @@ export function SailingLogTab({
                     {item.doneByName || "Somebody"} · {businessDateTime(item.doneAt)}
                   </span>
                 )}
+                {item.due && !item.doneAt && (
+                  <span className={`text-[12px] ${item.overdue ? "font-medium text-amber-700" : "text-slate-500"}`}>
+                    {item.overdue ? "overdue · " : ""}
+                    {dueOnSailing(item.due)}
+                  </span>
+                )}
                 {item.offList && <span className="text-[12px] text-amber-700">no longer on the checklist</span>}
               </li>
             ))}
           </ul>
-          <p className={`${HINT} m-0 mt-3`}>{readOnlyHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading, Settings."}</p>
+          <p className={`${HINT} m-0 mt-3`}>{readOnlyHint || "A tick keeps who made it and when. Managers set the steps and their due days in Co-Loading, Settings."}</p>
         </SectionCard>
 
         <HandoverNoteCard
@@ -113,27 +109,7 @@ export function SailingLogTab({
 
       <AgentRecordCard lines={log.agentRecord ?? []} toAgent={false} time={businessDateTime} />
 
-      <SectionCard title="History" bodyClassName="p-0" extra={<CountChip count={log.history.length} />}>
-        <ol className="m-0 list-none p-0">
-          {log.history.map((entry, index) => (
-            <li key={`${entry.at}-${index}`} className="flex items-baseline gap-3 border-b border-slate-100 px-4 py-2 last:border-b-0">
-              <span className={`mt-1.5 h-2 w-2 shrink-0 self-start rounded-full ${KIND_DOT[entry.kind] ?? "bg-slate-400"}`} aria-hidden />
-              {/* On a phone who and when stand under the text: beside it they left it one word a line (CO31-1257). */}
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
-                <span className="min-w-0 break-words text-[13px] text-slate-800 sm:flex-1">{entry.text}</span>
-                <span className="text-[12px] text-slate-500 tabular-nums sm:shrink-0 sm:whitespace-nowrap">
-                  {entry.by ? `${entry.by} · ` : ""}
-                  {businessDateTime(entry.at)}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ol>
-        <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
-          The latest first: the sailing&apos;s changes and stages, its ticks and note, and every shipment that came on, moved on or left. A container&apos;s box costs are not here: managers
-          see them on Earnings.
-        </p>
-      </SectionCard>
+      <SailingHistoryCard history={log.history} />
     </div>
   );
 }

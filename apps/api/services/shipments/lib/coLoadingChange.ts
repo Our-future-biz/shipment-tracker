@@ -2,6 +2,8 @@
 // 2026): what changed, from what to what, by whom and when. Which values changed is worked out here for the
 // repositories, and what was kept is put in words for the screen. Pure.
 
+import { dueChangeWords } from "./coLoadingChecklistDue";
+
 /** The closed sets as the web shows them. */
 const FREQUENCY: Readonly<Record<string, string>> = { weekly: "Weekly", bi_weekly: "Bi-weekly", ad_hoc: "Ad hoc" };
 const DIRECTION: Readonly<Record<string, string>> = { import: "Import", export: "Export" };
@@ -83,10 +85,13 @@ export function changeText({ kind, oldValue, newValue }: KeptChange): string {
   if (kind === "closed") return "Service closed";
   if (kind === "reopened") return "Service reopened";
   if (kind === "sailing_removed") return `Sailing removed: ${oldValue}`;
+  if (kind === "sailing_cancelled") return `Sailing cancelled: ${oldValue}. ${newValue}`;
   if (kind === MONEY_KIND) return "Money settings changed";
   if (kind === "note") return newValue ? (oldValue ? "Note changed" : "Note written") : "Note cleared";
   if (kind === "checklist_import") return checklistWords("import", oldValue, newValue);
   if (kind === "checklist_export") return checklistWords("export", oldValue, newValue);
+  if (kind === "checklist_import_due") return dueChangeWords("import", oldValue, newValue);
+  if (kind === "checklist_export_due") return dueChangeWords("export", oldValue, newValue);
   const value = VALUES[kind];
   return value ? `${value[0]}: ${value[1](oldValue)} → ${value[1](newValue)}` : kind;
 }

@@ -132,7 +132,8 @@ export const useCustomerNotes = (customerId: string) => {
   open to every office role (superadmin, admin, manager and user): the menu entry follows the role alone,
   and the server's guards apply the rules.
 - A warehouse account (role `warehouse`, `isWarehouseHand` in `lib/warehouseHand.ts`) works only in floor
-  mode. `AppShell` sends it from any other page, and from `/login`, to `/warehouse/floor`,
+  mode, and on one page more, to read only: a box's loading plan (`/loading-planner/box/<container id>`), shown
+  without the sidebar. `AppShell` sends it from any other page, and from `/login`, to `/warehouse/floor`,
   which is shown full screen without the menu, bell or search.
 - A handling agent's account (role `agent`, `isAgentAccount` in `lib/agentAccount.ts`) works only in the
   agent portal, `/co-loading/agent`, sent there and shown the same way (`lib/onlyHome.ts`).

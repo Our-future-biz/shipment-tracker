@@ -13,4 +13,7 @@ export const WAREHOUSE_ROLE = "warehouse";
 export const isWarehouseHand = (user: HandUser | null | undefined): boolean => user?.role === WAREHOUSE_ROLE;
 /** Where a warehouse hand lands, and the only pages they open. */
 export const WAREHOUSE_HAND_HOME = "/warehouse/floor";
-export const warehouseHandPath = (pathname: string): boolean => pathname.replace(/\/$/, "") === WAREHOUSE_HAND_HOME || pathname.startsWith(`${WAREHOUSE_HAND_HOME}/`);
+/** The loading plan of a box in their warehouse, to read only (Council Outlay 19, W7): of the planner, this page and nothing else. */
+const BOX_PLAN = /^\/loading-planner\/box\/[^/]+\/?$/;
+export const boxPlanHref = (containerId: string): string => `/loading-planner/box/${containerId}`;
+export const warehouseHandPath = (pathname: string): boolean => pathname.replace(/\/$/, "") === WAREHOUSE_HAND_HOME || pathname.startsWith(`${WAREHOUSE_HAND_HOME}/`) || BOX_PLAN.test(pathname);

@@ -4,10 +4,11 @@ import { quotes, shipments } from "~encore/clients";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
-import type { LoadingPlanItem, LoadingPlanSummary, PlanInput, PlanJobCargo, PlanLinkKind } from "../interfaces/interfaces";
+import type { LoadingPlanItem, LoadingPlanSummary, PlanInput, PlanJobCargo, PlanLinkKind, SailingBoxPlan } from "../interfaces/interfaces";
 import { changedSinceMessage, cleanPlan, linkNeedsCheck, type CleanPlan } from "../lib/planInput";
 import { loadingPlanRepository, type LoadingPlanListRow } from "../repositories/loadingPlan.repository";
 import type { LoadingPlanRecord } from "../schemas/loadingPlan.schema";
+import { plannerSettingsService } from "./plannerSettings.service";
 
 const toItem = (r: LoadingPlanRecord, linkGone = false): LoadingPlanItem => ({
   id: r.id,
@@ -135,6 +136,20 @@ class LoadingPlanService {
       await loadingPlanRepository.setLinkRef(row.id, companyId, { kind: row.linkKind, id: row.linkId }, linkRef);
     }
     return { ...toItem({ ...row, linkRef }, gone), jobCargo: cargo };
+  }
+
+  /**
+   * The plan saved last of these sailings' boxes, with the sailing's cargo as it is now and the company's settings, for the
+   * warehouse (Council Outlay 19, W7); null while there is none. Read only.
+   */
+  async ofSailings(companyId: string, sailingIds: readonly string[]): Promise<SailingBoxPlan | null> {
+    const ids = [...new Set(sailingIds.filter(isUuid))];
+    const found = (await Promise.all(ids.map((id) => loadingPlanRepository.listLatest(companyId, { kind: "sailing", id }, 1)))).flatMap((l) => l.rows);
+    const last = found.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+    if (!last) return null;
+    // Its settings are read as anybody reads them: the role only decides who may change them.
+    const [plan, { settings }] = await Promise.all([this.get(last.id, companyId), plannerSettingsService.get(companyId, "")]);
+    return { plan, settings };
   }
 
   async create(companyId: string, userId: string, input: PlanInput): Promise<LoadingPlanItem> {

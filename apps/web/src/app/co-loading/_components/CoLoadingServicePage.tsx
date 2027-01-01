@@ -17,6 +17,7 @@ import { serviceTabLabel, serviceTabOf, serviceTabsFor, type ServiceTab, type Se
 import { canManageServices, closedLine, closedServiceWords, coordinatorNames, tileLine } from "../_lib/services";
 import { AgentChangesCard } from "./AgentChangesCard";
 import { AgentQueueCard } from "./AgentQueueCard";
+import { CancelledSailings } from "./CancelledSailings";
 import { ChangeHistory } from "./ChangeHistory";
 import { CoLoadingSailings } from "./CoLoadingSailings";
 import { CoLoadingServiceShipments } from "./CoLoadingServiceShipments";
@@ -145,6 +146,7 @@ export function CoLoadingServicePage() {
               {tab === "work" && (
                 <>
                   <CoLoadingSailings serviceId={service.id} closed={!!service.closedAt} frequency={service.frequency} />
+                  <CancelledSailings serviceId={service.id} />
                   {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} serviceDirection={service.direction} closed={!!service.closedAt} />}
                   <AgentQueueCard service={service} />
                   {agentId && <AgentChangesCard serviceId={service.id} />}

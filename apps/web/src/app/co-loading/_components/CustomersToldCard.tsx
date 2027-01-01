@@ -126,7 +126,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
                   <td className={TD}>{r.customer || <span className="text-amber-700">No customer on the shipment</span>}</td>
                   {kind === "rolled" && (
                     <td className={TD}>
-                      {r.movedTo || "Another sailing"}
+                      {r.movedTo || (r.sailingCancelled ? <span className="text-slate-500">Waiting for another sailing</span> : "Another sailing")}
                       {r.movedAt && <span className="text-slate-500"> · {businessDateTime(r.movedAt)}</span>}
                       {r.reason && <span className="block text-[12px] text-slate-500">{r.reason}</span>}
                     </td>
@@ -173,7 +173,8 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
 // shipments were moved on or left behind, and after its dates moved by 3 days or more, one list per case says which customers were told and records
 // the rest together. Each record is the shipment's own customer notice - it stands on the shipment's
 // Tracking tab too. The app sends no e-mail: it keeps your word that the customer was told.
-export function CustomersToldCard({ sailingId }: { sailingId: string }) {
+// `cancelled`: a cancelled sailing has only those who were to sail on it.
+export function CustomersToldCard({ sailingId, cancelled = false }: { sailingId: string; cancelled?: boolean }) {
   const { notices, isLoading, isError } = useSailingNotices(sailingId);
   if (isLoading) return null;
   if (isError || !notices)
@@ -185,6 +186,13 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
       </SectionCard>
     );
   const open = notToldOf(notices);
+  if (cancelled)
+    return (
+      <SectionCard title="Customers to tell" bodyClassName="p-0" extra={open > 0 ? <CountChip count={open} /> : undefined}>
+        <NoticeList kind="rolled" rows={notices.rolled} sailingId={sailingId} intro="These shipments were to sail on it: record which customers were told that it was cancelled, and where their cargo goes." empty="No shipment was on this sailing when it was cancelled." />
+        <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>The app sends nothing: it records your word that the customer was told. Write the messages prepares one text per customer, for the ticked shipments.</p>
+      </SectionCard>
+    );
   const toConfirm = bookingsToConfirm(notices);
   return (
     <SectionCard title="Customers to tell" bodyClassName="p-0" extra={open > 0 ? <CountChip count={open} /> : undefined}>

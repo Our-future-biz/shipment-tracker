@@ -91,3 +91,21 @@ describe("what to look at first", () => {
     expect(messageRemarks("left_behind", [shipment(1, { sailingId: null })], [])).toEqual([]);
   });
 });
+
+describe("a cancelled sailing with no other yet (Council Outlay 19, K14)", () => {
+  const waits = { sailingId: null, estimatedArrival: "2027-01-30" };
+  it("says it was cancelled and that the new one follows, with no date and no reason", () => {
+    const { subject, message } = messageOf("rolled", only(shipment(1, waits)), [sailing()], "en", "Eva");
+    expect(subject).toBe("CZ1 · sailing cancelled");
+    expect(message).toContain("the planned sailing of your shipment CZ1 has been cancelled. We will let you know the new sailing.");
+    expect(message).not.toMatch(/\d\d\.\d\d\.2027|moved to a later sailing/);
+    expect(messageOf("rolled", only(shipment(1, waits), shipment(2, waits)), [sailing()], "cs", "Eva").message).toContain("plánovaný odjezd Vašich zásilek byl zrušen");
+  });
+
+  it("gives the new sailing of those that have one", () => {
+    const { message } = messageOf("rolled", only(shipment(1), shipment(2, waits)), [sailing()], "en", "Eva");
+    expect(message).toContain("Where the new sailing is known, it is given below");
+    expect(message).toContain("Sailing: WEEK 51");
+    expect(message).not.toContain("30.01.2027");
+  });
+});

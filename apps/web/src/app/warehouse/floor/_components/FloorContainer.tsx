@@ -7,7 +7,7 @@ import { CheckCircleFilled, ClockCircleOutlined } from "@ant-design/icons";
 import { Input } from "antd";
 import { useWarehouseContainer, type ContainerHouse, type WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { isWarehouseHand } from "@/lib/warehouseHand";
+import { boxPlanHref, isWarehouseHand } from "@/lib/warehouseHand";
 import { useToast } from "@/lib/toast";
 import { formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -147,6 +147,12 @@ export function FloorContainer({ id }: { id: string }) {
           <KpiTile centered wrapLabel label={TERMS.pieces} value={nf(c.totals.pieces)} />
           <KpiTile centered wrapLabel label={kind === "export" ? "Stuffed" : "Done"} value={`${kind === "export" ? c.positions.filter((h) => h.stuffedAt).length : tallyHouses(c).length - openHouses(c).length}`} />
         </div>
+        {/* How the box is to be stuffed (Council Outlay 19, W7), to read only; the plan opens with a connection. */}
+        {kind === "export" && c.sailings.length > 0 && (
+          <Link href={boxPlanHref(c.id)} className={`${bigDefaultLink} mt-3`}>
+            Loading plan
+          </Link>
+        )}
       </FloorCard>
 
       {kind === "import" &&

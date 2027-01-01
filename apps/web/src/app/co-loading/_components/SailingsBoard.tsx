@@ -12,9 +12,10 @@ import { containersWords } from "../_lib/boxUtilization";
 import { BELOW_FLOOR_TITLE, belowFloorMark, profitGlance } from "../_lib/earnings";
 import { arrivalWords, notInHubHref, sailingHref, sailingTitle } from "../_lib/sailings";
 import { checklistCount } from "../_lib/inTheBox";
-import { BOARD_FILTERS, boardRows, scopedBoard, type BoardDirection, type BoardShow } from "../_lib/today";
+import { BOARD_FILTERS, boardRows, cancelledShown, scopedBoard, type BoardDirection, type BoardShow } from "../_lib/today";
 import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
+import { CancelledTable } from "./CancelledSailings";
 import { ReadAt } from "./ReadAt";
 import { RefreshFailed } from "./ReadFailed";
 import { CutoffCell } from "./CutoffCell";
@@ -53,11 +54,13 @@ export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: 
     );
 
   // Managers also hear of a box with no costs close to its departure; nobody else learns whether costs are set.
-  const shown = boardRows(scopedBoard(board, { direction, mineOf }), show, today, (id) => (isManager ? profits.get(id)?.boxCostsSet : undefined));
+  const scoped = scopedBoard(board, { direction, mineOf });
+  const cancelled = cancelledShown(scoped, show);
+  const shown = boardRows(scoped, show, today, (id) => (isManager ? profits.get(id)?.boxCostsSet : undefined));
   const sailings = byCutoff(shown.sailings);
   const services = shown.services.map((s) => ({ ...s, clash: sameLaneWords(s, isManager) }));
   const narrowed = show !== null || direction !== null || mineOf !== null;
-  const nothing = show !== null && sailings.length + shown.onTheWater.length + services.length === 0;
+  const nothing = show !== null && sailings.length + shown.onTheWater.length + services.length + cancelled.length === 0;
   const directionTabs = [
     { key: "both", label: "Import and export" },
     { key: "import", label: "Import" },
@@ -223,6 +226,13 @@ export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: 
           </div>
         )}
       </section>
+      )}
+      {/* Cancelled, with customers still to tell or something to put right by hand (Council Outlay 19, K14): off the board once that is done. */}
+      {cancelled.length > 0 && (
+        <section className={`${CARD} px-4 py-3`} aria-label="Cancelled sailings with something still to do">
+          <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Cancelled, still to do ({cancelled.length})</h3>
+          <CancelledTable rows={cancelled} serviceOf={(id) => board.services.find((s) => s.id === id)?.name ?? ""} />
+        </section>
       )}
       <p className={`${HINT} m-0`}>
         Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date (or, without one, its cut-off) has passed in the last 60 days is marked in red: move its date if the vessel slipped, or set its stage; older ones are counted above, by service. Below them, the boxes that have left and are not devanned yet, each with its arrival worked out from the day it left: set a sailing to Devanned and it leaves the board - an export box, unpacked abroad, once it has Arrived.

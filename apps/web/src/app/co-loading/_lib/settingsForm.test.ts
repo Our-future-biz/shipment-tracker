@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { startFrom } from "./meanwhile";
-import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, unsavedWords } from "./settingsForm";
+import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partOf, partUnsaved, plannedCbm, settingsForm, unsavedWords } from "./settingsForm";
 
 describe("Co-Loading settings' dialog", () => {
   const stored: interfaces.CoLoadingSettings = { planningVolumePct: 85, changed: false, canEdit: true, checklistImport: ["Booking confirmed", "Seal checked"], checklistExport: ["VGM sent"], waitingFrom: null };
@@ -9,14 +9,26 @@ describe("Co-Loading settings' dialog", () => {
   const typing = (more: object) => ({ ...open, form: { ...open.form, ...more } });
 
   it("shows the stored settings, and the starting figure before they are read", () => {
-    expect(settingsForm(stored)).toEqual({ pct: 85, from: "", days: 365, import: "Booking confirmed\nSeal checked", export: "VGM sent" });
-    expect(settingsForm(null)).toEqual({ pct: 85, from: "", days: 365, import: "", export: "" });
+    expect(settingsForm(stored)).toEqual({ pct: 85, from: "", days: 365, import: "Booking confirmed\nSeal checked", export: "VGM sent", importDue: [], exportDue: [] });
+    expect(settingsForm(null)).toEqual({ pct: 85, from: "", days: 365, import: "", export: "", importDue: [], exportDue: [] });
   });
 
   it("plans a box to the figure Box utilization measures against, rounded once (CO31-1795)", () => {
     // 82% of 76.4 is 62.648: rounded to 62.65 first it read 62.7.
     expect(plannedCbm(76.4, 82)).toBe(62.6);
     expect([33.1, 67.5, 76.4].map((inside) => plannedCbm(inside, 85))).toEqual([28.1, 57.4, 64.9]);
+  });
+
+  it("keeps a checklist's due days with it: typed and not saved, taken from the saved one, and said when a colleague changed them (Council Outlay 19, K13)", () => {
+    const vgm = { step: "VGM sent", days: 2, side: "before", from: "cutoff" };
+    const typed = typing({ exportDue: [vgm] });
+    expect([partUnsaved(typed, "export"), partUnsaved(typed, "import"), unsavedWords(typed)]).toEqual([true, false, "the export checklist"]);
+    // Chosen with no days: no due day, so nothing to save.
+    expect(partUnsaved(typing({ exportDue: [{ ...vgm, days: null }] }), "export")).toBe(false);
+    const next = afterPartSave(typed, "export", { ...stored, checklistExportDue: [vgm] });
+    expect([partUnsaved(next, "export"), next.shown.exportDue]).toEqual([false, [vgm]]);
+    expect(partNowWords(next.form, "export")).toBe("the export checklist is now VGM sent (due: VGM sent 2 days before cut-off)");
+    expect([partOf("exportDue"), partOf("importDue"), partOf("pct")]).toEqual(["export", "import", "pct"]);
   });
 
   it("names the parts typed in and not saved; blank lines around a checklist are no change", () => {

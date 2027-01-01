@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { businessDay } from "../../../lib/businessDate";
-import { checklistFor } from "../lib/coLoadingLog";
+import { dueDatesOf, dueFor, overdueSteps } from "../lib/coLoadingChecklistDue";
+import { checklistFor, checklistOf } from "../lib/coLoadingLog";
 import { checklistProgress, hubDue, missingInHub, toComeIn } from "../lib/coLoadingToday";
 import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
@@ -40,11 +41,18 @@ export async function inHubOf(boxes: readonly Box[], today = businessDay(new Dat
   return new Map(due.filter((b) => toAsk(b).length === 0 || warehouse?.shown).map((b) => [b.id, missingInHub(b.rows, states)]));
 }
 
-/** How far the checklists of these sailings are, by sailing. */
-export const checklistsOf = (sailings: readonly { id: string; direction: string }[], companyId: string): Promise<Map<string, { done: number; of: number }> | null> =>
+/** How far the checklists of these sailings are, by sailing, with the steps that are overdue (Council Outlay 19, K13); none named where none is. */
+export const checklistsOf = (sailings: readonly (Parameters<typeof dueDatesOf>[0] & { id: string; direction: string; stage: string })[], companyId: string, today = businessDay(new Date())): Promise<Map<string, { done: number; of: number; overdue?: string[] }> | null> =>
   quietly("the checklists", async () => {
     const [setting, ticks] = await Promise.all([coLoadingSettingRepository.get(companyId), coLoadingLogRepository.ticksOf(sailings.map((s) => s.id), companyId)]);
-    return new Map(sailings.map((s) => [s.id, checklistProgress(checklistFor(setting, s.direction), ticks.filter((t) => t.sailingId === s.id))]));
+    return new Map(
+      sailings.map((s) => {
+        const steps = checklistFor(setting, s.direction);
+        const own = ticks.filter((t) => t.sailingId === s.id);
+        const overdue = overdueSteps(checklistOf(steps, own), dueFor(setting, s.direction, steps), dueDatesOf(s), s.stage, today);
+        return [s.id, { ...checklistProgress(steps, own), ...(overdue.length > 0 ? { overdue } : {}) }];
+      }),
+    );
   });
 
 /** How much of its handling agent waits for our answer, by service; a service with nothing waiting is left out. */

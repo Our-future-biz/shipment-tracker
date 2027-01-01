@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db, type Tx } from "../db/db";
 import { masterJobTable } from "../schemas/masterJob.schema";
@@ -23,6 +23,16 @@ class MasterJobContainerRepository extends TenantRepository<typeof masterJobCont
         ),
       )
       .orderBy(asc(masterJobContainerTable.position), asc(masterJobContainerTable.createdAt));
+  }
+
+  /** The containers of several master jobs in one read, each one's in their order. */
+  async listByMasterJobIds(masterJobIds: readonly string[], companyId: string): Promise<MasterJobContainerRecord[]> {
+    if (masterJobIds.length === 0) return [];
+    return this.db
+      .select()
+      .from(masterJobContainerTable)
+      .where(and(eq(masterJobContainerTable.companyId, companyId), inArray(masterJobContainerTable.masterJobId, [...masterJobIds]), isNull(masterJobContainerTable.deletedAt)))
+      .orderBy(asc(masterJobContainerTable.masterJobId), asc(masterJobContainerTable.position), asc(masterJobContainerTable.createdAt));
   }
 
   /**

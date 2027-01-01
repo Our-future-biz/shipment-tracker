@@ -512,13 +512,13 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     };
   }
 
-  /** Takes several shipments off the sailing, all or none, with the reason once it is no longer Open. Not while the service is closed. */
-  async unlinkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string): Promise<{ removed: number }> {
+  /** Takes several shipments off the sailing, all or none, with the reason once it is no longer Open. Not while the service is closed. `withSailing`: as their sailing is cancelled, with its reason. */
+  async unlinkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string, withSailing = false): Promise<{ removed: number }> {
     const ids = this.several(shipmentIds, "remove");
     const sailing = await this.get(sailingId, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    if (!(await repo.unlinkMany(sailing.id, ids, actor.companyID, by, this.removalJudged(reason)))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was removed. Read the list again.");
+    if (!(await repo.unlinkMany(sailing.id, ids, actor.companyID, by, withSailing ? () => (reason ?? "").trim() : this.removalJudged(reason), withSailing ? "cancelled" : "removed"))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was removed. Read the list again.");
     await this.boxTouched(sailing.id, actor.companyID, [], false);
     return { removed: ids.length };
   }

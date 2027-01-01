@@ -21,6 +21,7 @@ const repo = vi.hoisted(() => ({
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(), _internalCustomerRefs: vi.fn() }));
 const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
+vi.mock("../../services/containerParts", () => ({ containerPartsOf: vi.fn(async () => []) }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 // How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
@@ -32,14 +33,14 @@ const onMasterJob = vi.hoisted(() => ({ containers: [] as { containerNumber: str
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: async (id: string) => ({ id, loadType: "Consolidation" }) } }));
-vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: async () => onMasterJob.containers } }));
+vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: async () => onMasterJob.containers, listByMasterJobIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: {} }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: {} }));
 vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouse }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová", userNamesOf: async (ids: (string | null | undefined)[]) => new Map(ids.flatMap((id) => (id ? [[id, "Jana Nová"]] : []))) }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: class extends Error {} }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { cancelledOf: async () => [], restsSaidFor: async () => [], getKept: (...of: unknown[]) => (repo as Record<string, (...a: unknown[]) => unknown>).get!(...of), ...repo }, SailingChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: { openOf: vi.fn(async () => new Map()), add: vi.fn(async () => undefined) } }));
 vi.mock("../../repositories/coLoadingFillerCall.repository", () => ({ coLoadingFillerCallRepository: { latestOf: vi.fn(async () => new Map()) } }));

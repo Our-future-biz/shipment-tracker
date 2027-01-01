@@ -83,6 +83,22 @@ const FACTS = {
   cs: { sailing: "Spoj", route: "Trasa", cutoff: "Náklad do", documents: "Dokumenty do", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "V hubu od", deliver: "Náklad prosím doručte na adresu:", planned: "Plánovaná data, dopravce je může změnit.", reference: "Zásilka", cargo: "Náklad", colli: "ks" },
 } as const satisfies Record<NoticeLanguage, Record<string, string>>;
 
+/** Off a cancelled sailing and on no other yet (Council Outlay 19, K14): no sailing, and no dates, to give. */
+const isUnplaced = (kind: SailingNoticeKind, s: Shipment): boolean => kind === "rolled" && !s.sailingId;
+const noSailingToName = (kind: SailingNoticeKind, s: Shipment): boolean => kind === "left_behind" || isUnplaced(kind, s);
+
+/** What is said first to a customer whose shipments wait for another sailing: all of them, or some beside those moved. */
+const CANCELLED_LEADS: Record<"all" | "some", Record<NoticeLanguage, Lead>> = {
+  all: {
+    en: { subject: "sailing cancelled", one: "We are sorry to inform you that the planned sailing of your shipment {reference} has been cancelled. We will let you know the new sailing.", many: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. We will let you know the new sailing." },
+    cs: { subject: "odjezd zrušen", one: "omlouváme se, plánovaný odjezd Vaší zásilky {reference} byl zrušen. O novém odjezdu Vás budeme informovat.", many: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. O novém odjezdu Vás budeme informovat." },
+  },
+  some: {
+    en: { subject: "sailing cancelled", one: "", many: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. Where the new sailing is known, it is given below; we will let you know the others." },
+    cs: { subject: "odjezd zrušen", one: "", many: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. Kde je nový odjezd známý, uvádíme jej níže; o ostatních Vás budeme informovat." },
+  },
+};
+
 type Lead = { subject: string; one: string; many: string };
 /** What each message says first, of one shipment and of several. One shipment's other messages are worded as Tell the customer words them. */
 const LEADS: Record<SailingNoticeKind, Record<NoticeLanguage, Lead>> = {
@@ -119,7 +135,7 @@ const cargoOf = (s: Shipment, language: NoticeLanguage): string => {
 function sailingFacts(kind: SailingNoticeKind, s: Shipment, sailing: Sailing | null, language: NoticeLanguage): string {
   const words = FACTS[language];
   const route = (sailing && routeOf(sailing)) || [s.pol, s.pod].filter(Boolean).join(" → ");
-  if (kind === "left_behind") return lines([[words.route, route]]);
+  if (noSailingToName(kind, s)) return lines([[words.route, route]]);
   const booking = kind === "booking_confirmed";
   const { eta, arrived, atHub } = messageArrival(kind, s, sailing);
   const left = s.actualDeparture ?? (kind === "sailed" ? sailing?.departureDate : null);
@@ -160,12 +176,13 @@ const subjectReferences = (shipments: readonly Shipment[], language: NoticeLangu
 export function messageOf(kind: SailingNoticeKind, group: MessageGroup, sailings: readonly Sailing[], language: NoticeLanguage, sender: string, own?: DraftText): DraftText {
   const [first] = group.shipments;
   const one = group.shipments.length === 1;
-  const lead = LEADS[kind][language];
+  const unplaced = group.shipments.filter((s) => isUnplaced(kind, s)).length;
+  const lead = (unplaced === 0 ? LEADS[kind] : CANCELLED_LEADS[unplaced === group.shipments.length ? "all" : "some"])[language];
   const sailing = sailingOf(first!, sailings);
   const arrival = messageArrival(kind, first!, sailing);
   const words = FACTS[language];
-  const day = (d: string | null | undefined) => (kind === "left_behind" ? "" : formatDate(d));
-  const wording: DraftText = one && kind !== "booking_confirmed" ? (own ?? standardDraft(kind, language)) : { subject: `{reference} · ${lead.subject}`, message: `${OPENING[language]}\n\n${one ? lead.one : lead.many}\n\n{facts}\n\n${CLOSING[language]}` };
+  const day = (d: string | null | undefined) => (noSailingToName(kind, first!) ? "" : formatDate(d));
+  const wording: DraftText = one && kind !== "booking_confirmed" && unplaced === 0 ? (own ?? standardDraft(kind, language)) : { subject: `{reference} · ${lead.subject}`, message: `${OPENING[language]}\n\n${one ? lead.one : lead.many}\n\n{facts}\n\n${CLOSING[language]}` };
   return fillDraft(wording, {
     contact: group.contact || NO_CONTACT[language],
     reference: one ? shipmentEmailSubject(first!) : subjectReferences(group.shipments, language),
@@ -183,7 +200,7 @@ export function messageOf(kind: SailingNoticeKind, group: MessageGroup, sailings
 export function toldOf(kind: SailingNoticeKind, group: MessageGroup, sailings: readonly Sailing[], text: string): { shipmentId: string; party: string; eta?: string }[] {
   return group.shipments.map((s) => {
     const { eta } = messageArrival(kind, s, sailingOf(s, sailings));
-    return { shipmentId: s.shipmentId, party: s.recipient.party, ...(kind !== "left_behind" && eta && text.includes(formatDate(eta)) ? { eta } : {}) };
+    return { shipmentId: s.shipmentId, party: s.recipient.party, ...(!noSailingToName(kind, s) && eta && text.includes(formatDate(eta)) ? { eta } : {}) };
   });
 }
 
@@ -201,7 +218,7 @@ export function messageRemarks(kind: SailingNoticeKind, shipments: readonly Ship
   for (const x of used) if (!x.departureDate) remarks.push(`${sailingTitle(x)} has no departure date, so the messages give none.`);
   const nowhere = shipments.filter((s) => !s.sailingId);
   if (nowhere.length > 0) remarks.push(`${nowhere.map((s) => s.jobNumber).join(", ")}: on no sailing now, so the message names none.`);
-  const differ = shipments.filter((s) => {
+  const differ = shipments.filter((s) => !isUnplaced(kind, s)).filter((s) => {
     const { eta } = messageArrival(kind, s, sailingOf(s, sailings));
     return !!eta && !!s.estimatedArrival && !s.actualArrival && apart(eta, s.estimatedArrival);
   });

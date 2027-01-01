@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
+import { Pill } from "@/components/Pill";
 import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingShipmentFacts, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
@@ -18,10 +19,14 @@ import { cutoffText, arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sail
 import { canManageServices, closedLine, closedSailingWords } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingPageAttention } from "../_lib/attention";
+import { mayCancel } from "../_lib/cancelSailing";
 import { screeningForMarks } from "../_lib/screening";
 import { afterSailingSaved } from "../_lib/shipmentFacts";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
+import { CancelledSailing } from "./CancelledSailing";
+import { CancelSailingModal } from "./CancelSailingModal";
+import { RestsComing } from "./RestsComing";
 import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
 import { SailingCards } from "./SailingCards";
@@ -75,8 +80,11 @@ export function CoLoadingSailingPage() {
   const { service, isLoading: serviceLoading, error: serviceError, refetch: refetchService } = useCoLoadingService(sailing?.serviceId ?? "");
   // The browser tab: the sailing first, then its service, as several services sail in one week.
   useTabTitle(sailing ? [sailingTitle(sailing), service?.name].filter(Boolean).join(" · ") : undefined, "Co-Loading");
+  // A cancelled sailing (Council Outlay 19, K14) has no box, no money and no Master Job to read any more: only its record.
+  const cancelled = sailing?.cancellation ? { ...sailing, cancellation: sailing.cancellation } : null;
+  const liveId = cancelled ? "" : (sailing?.id ?? "");
   // How full the box is stands in the header on every tab.
-  const { box, isError: boxFailed, refetch: refetchBox } = useSailingUtilization(sailing?.id ?? "");
+  const { box, isError: boxFailed, refetch: refetchBox } = useSailingUtilization(liveId);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -86,26 +94,27 @@ export function CoLoadingSailingPage() {
   // The quote the sailing was opened from, for the way back to it.
   const fromQuote = quoteBackOf(searchParams);
   // Managers see the sailing's profit in the header on every tab (D19).
-  const { earnings, isError: earningsFailed } = useSailingEarnings(sailing?.id ?? "", isManager);
+  const { earnings, isError: earningsFailed } = useSailingEarnings(liveId, isManager);
   // A failed read says so (profitGlance of nothing); while it is still being read, a dash.
   const profit = earnings ? profitGlance(sailingProfitOf(sailing?.id ?? "", earnings)) : earningsFailed ? profitGlance(null) : null;
   const message = useMessages();
   const [editing, setEditing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // The parties' sanctions screening (Owl Council 2, C9): a match or a party not screened is marked on every tab.
-  const { screening, isError: screeningFailed } = useSailingScreening(sailing?.id ?? "");
+  const { screening, isError: screeningFailed } = useSailingScreening(liveId);
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
-  const sailingMasterJob = useSailingMasterJob(sailing?.id ?? "");
+  const sailingMasterJob = useSailingMasterJob(liveId);
   const { data: masterJob } = sailingMasterJob;
   // Its vessel or dates were edited: its Master Job and its shipments are read again and, where one differs now, asked about in one dialog (Council Outlay 19, K1).
   const [moved, setMoved] = useState(false);
-  const { refetch: readFacts } = useSailingShipmentFacts(sailing?.id ?? "", false);
+  const { refetch: readFacts } = useSailingShipmentFacts(liveId, false);
   const askMoved = async () => {
     const [job, shipments] = await Promise.all([sailingMasterJob.refetch(), readFacts()]);
     const { ask, unread } = afterSailingSaved(job, { isError: shipments.isError, data: shipments.data?.data });
     if (ask) setMoved(true);
     if (unread.length > 0) message.warning(`The sailing is saved, but ${unread.join(" and ")} could not be read again - ${apiErrorMessage(job.isError ? job.error : shipments.error)}. The old vessel or dates may still be there: see Linked shipments.`);
   };
-  const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
+  const arrival = sailing && !cancelled ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
   // its customers not told and its short-shipped cargo (Owl Council 2, S2, L6). Managers also hear of a box with no costs close to departure.
   const flags =
@@ -147,24 +156,32 @@ export function CoLoadingSailingPage() {
           </span>
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
-            {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} direction={service.direction} />}
+            {cancelled && <Pill tone="red">Cancelled</Pill>}
+            {sailing && !cancelled && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} direction={service.direction} />}
             {/* How far its checklist is, on every tab (Council Outlay 19, K11). */}
-            {checklistCount(sailing?.checklist) && (
+            {!cancelled && checklistCount(sailing?.checklist) && (
               <button type="button" className={BTN} title="Open the checklist" onClick={() => openTab("log")}>
                 Checklist {checklistCount(sailing?.checklist)}
               </button>
             )}
             {sailing && <ReadAt at={readAt} className="whitespace-nowrap" />}
             {/* All of the sailing: vessel, ports, containers and dates; not while the service is closed. */}
-            {sailing && service && !service.closedAt && (
+            {/* It will not sail: managers and admins, before it has left. */}
+            {sailing && mayCancel(sailing, service, isManager) && (
+              <button type="button" className={BTN} onClick={() => setCancelling(true)}>
+                Cancel sailing
+              </button>
+            )}
+            {sailing && !cancelled && service && !service.closedAt && (
               <button type="button" className={BTN} onClick={() => setEditing(true)}>
                 Edit sailing
               </button>
             )}
           </span>
           {/* A removed sailing has no page: back to its service's list. */}
-          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} masterJob={masterJob?.masterJob?.mczNumber} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMoved()} />}
-          {sailing && <SailingMovedModal open={moved} onClose={() => setMoved(false)} sailingId={sailing.id} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
+          {sailing && !cancelled && <CancelSailingModal open={cancelling} onClose={() => setCancelling(false)} sailing={sailing} box={box} />}
+          {sailing && !cancelled && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} masterJob={masterJob?.masterJob?.mczNumber} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMoved()} />}
+          {sailing && !cancelled && <SailingMovedModal open={moved} onClose={() => setMoved(false)} sailingId={sailing.id} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
         </div>
 
         {sailing && (
@@ -191,7 +208,7 @@ export function CoLoadingSailingPage() {
                 <Fact label="Port of Loading">{text(sailing.pol)}</Fact>
                 <Fact label="Port of Discharge">{text(sailing.pod)}</Fact>
                 <Fact label="HUB">{text(sailing.hub)}</Fact>
-                <Fact label="Box utilization">{box ? <BoxFillChip fill={fillOfBox(box)} /> : text(null)}</Fact>
+                {!cancelled && <Fact label="Box utilization">{box ? <BoxFillChip fill={fillOfBox(box)} /> : text(null)}</Fact>}
                 {/* One fact for the two dates, so a manager's Profit closes the second row instead of standing alone on a third. */}
                 <Fact label="Cargo in by · Departure">
                   {/* The arrival under the dates: the Master Job's ATA or carrier's ETA, else worked out from the service's transit days (Owl Council 2, S7; Test Council S2-12). */}
@@ -205,7 +222,7 @@ export function CoLoadingSailingPage() {
                     {arrival && <span className="truncate text-[12px] font-normal text-slate-500" title={arrival}>{arrival}</span>}
                   </span>
                 </Fact>
-                {isManager && (
+                {isManager && !cancelled && (
                   <Fact label="Profit">
                     {profit ? (
                       <span
@@ -224,14 +241,14 @@ export function CoLoadingSailingPage() {
             </div>
 
             {/* A closed service's sailing says so on every tab, with what can still be recorded on it. */}
-            {service?.closedAt && (
+            {service?.closedAt && !cancelled && (
               <p role="status" className="m-0 mt-2.5 text-[13px] text-slate-700">
                 <span className="font-semibold">The service is closed:</span> {closedSailingWords(isManager)} {closedLine(service, formatDate)}.
               </p>
             )}
 
             {/* A stage others have reported already, set with one click (Council Outlay 19, K3). */}
-            {sailing.stageOffered && service && !service.closedAt && <SailingStageOffer sailingId={sailing.id} offer={sailing.stageOffered} />}
+            {sailing.stageOffered && !cancelled && service && !service.closedAt && <SailingStageOffer sailingId={sailing.id} offer={sailing.stageOffered} />}
 
             {flags.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -249,7 +266,7 @@ export function CoLoadingSailingPage() {
             )}
 
             {/* Tabs, in the master job header's look */}
-            <nav aria-label="Sailing sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto">
+            {cancelled ? <div className="h-3.5" /> : <nav aria-label="Sailing sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto">
               {sailingTabsFor(isManager).map((t) => {
                 const selected = tab === t.key;
                 return (
@@ -268,7 +285,7 @@ export function CoLoadingSailingPage() {
                   </button>
                 );
               })}
-            </nav>
+            </nav>}
           </>
         )}
         {!sailing && <div className="h-3.5" />}
@@ -276,12 +293,15 @@ export function CoLoadingSailingPage() {
 
       {/* ── Tab content ── */}
       <div className="px-4 md:px-6 pt-4 pb-8">
-        {sailing && tab === "shipments" ? (
+        {cancelled ? (
+          <CancelledSailing sailing={cancelled} />
+        ) : sailing && tab === "shipments" ? (
           // Wait for the service: its Service Name says which shipments go in the box, and a closed
           // one takes nothing new.
           service ? (
             <div className="flex flex-col gap-4">
               <SailingCards sailingId={sailing.id} sailingName={sailingTitle(sailing)} closed={!!service.closedAt} />
+              <RestsComing rests={box?.restsComing} serviceId={service.id} />
               <SailingShipmentsTab
               sailing={sailing}
               serviceLabel={service.name}

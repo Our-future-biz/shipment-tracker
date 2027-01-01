@@ -15,7 +15,10 @@ import { type InvoicesInTick, type MasterJobLeftOut } from "../lib/coLoadingBook
 import { isBoxCostKind } from "../lib/coLoadingInvoicesIn";
 import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
 import type { BoxBooked, BoxBookingLine, BoxCostKind } from "../interfaces/interfaces";
-import { boxUtilization, dangerousUnnamedIn } from "../lib/boxUtilization";
+import { boxFillOf, boxUtilization, containerFills, containersOver, dangerousUnnamedIn } from "../lib/boxUtilization";
+import { restsOpenIn } from "../lib/coLoadingRest";
+import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
+import { containerPartsOf } from "./containerParts";
 import { exportMrnOf, mrnMissingIn } from "../lib/coLoadingCustoms";
 import { aboard } from "../lib/coLoadingLoadState";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -48,6 +51,7 @@ export const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingS
   createdAt: r.createdAt.toISOString(),
   // An ETA at the port and "available at hub", from the departure and the service's transit days.
   ...arrivalOf(r.departureDate, transit),
+  ...(r.cancelledAt ? { cancellation: { at: r.cancelledAt.toISOString(), byName: r.cancelledByName, reason: r.cancelReason } } : {}),
 });
 
 /**
@@ -270,6 +274,45 @@ export const storedCost = (r: { containerNo: number; kind: string; amount: strin
   note: r.note,
 });
 
+/** The share and the inland weight a sailing's box is measured by: those it left with, else today's. */
+const planningOf = (sailing: Pick<CoLoadingSailingRecord, "leftPlanningPct" | "leftInlandWeightKg">, service: { inlandWeightKg: number | null }, sharePct: number) => {
+  const left = sailing.leftPlanningPct ?? null;
+  return { planningPct: left ?? sharePct, inlandWeightKg: left === null ? service.inlandWeightKg : sailing.leftInlandWeightKg };
+};
+
+/**
+ * Each container's own meters, of the sailings with a Master Job that names who is in which (Council Outlay 19, W5;
+ * lib/boxUtilization containerFills), by sailing. Best effort: what cannot be read is left out, and the meters of all together stand.
+ */
+export async function perContainerOf(
+  boxes: readonly { sailing: CoLoadingSailingRecord; service: { inlandWeightKg: number | null }; rows: BoxUtilization["rows"] }[],
+  sharePct: number,
+  companyId: string,
+): Promise<Map<string, NonNullable<BoxUtilization["perContainer"]>>> {
+  const asked = boxes.filter((b) => b.sailing.masterJobId && b.sailing.containerCount > 1);
+  if (asked.length === 0) return new Map();
+  try {
+    const stored = await masterJobContainerRepository.listByMasterJobIds([...new Set(asked.map((b) => b.sailing.masterJobId!))], companyId);
+    const parts = await containerPartsOf(stored, companyId);
+    const lines = stored.map((c, i) => ({ ...c, parts: parts[i] ?? [] }));
+    return new Map(
+      asked.flatMap(({ sailing, service, rows }) => {
+        const own = containerFills(lines.filter((l) => l.masterJobId === sailing.masterJobId), rows, sailing.containerType, planningOf(sailing, service, sharePct));
+        return own ? [[sailing.id, own] as const] : [];
+      }),
+    );
+  } catch (err) {
+    log.warn(err, "Co-Loading: the containers' own meters could not be read; those of all together are shown", { sailings: asked.length });
+    return new Map();
+  }
+}
+
+/** A box's fill in short, with how many of its containers are over a limit of their own. */
+export const shortFill = (box: BoxUtilization, perContainer: BoxUtilization["perContainer"] | undefined) => {
+  const over = containersOver(perContainer?.containers ?? []);
+  return { ...boxFillOf(box), ...(over > 0 ? { containersOver: over } : {}) };
+};
+
 /**
  * The fill of a sailing's containers together, on this service, holding these shipments, planned to the company's share of their volume. A cancelled
  * one is listed, not counted; one of another kind than the box is for is counted and remarked on. A sailing that has
@@ -285,8 +328,7 @@ export const fillOf = (
   waiting: readonly BoxWaitingBooking[] = [],
 ) => {
   const left = sailing.leftPlanningPct ?? null;
-  const planningPct = left ?? sharePct;
-  const inlandWeightKg = left === null ? service.inlandWeightKg : sailing.leftInlandWeightKg;
+  const { planningPct, inlandWeightKg } = planningOf(sailing, service, sharePct);
   const one = containerCapacity(sailing.containerType, planningPct / 100);
   return boxUtilization(
     sailing.containerType,
@@ -312,10 +354,11 @@ export const boardMarks = (sailingId: string, box: Pick<BoxUtilization, "rows"> 
   ...(telling ? { notTold: telling.get(sailingId)?.notTold ?? 0, toConfirm: telling.get(sailingId)?.toConfirm ?? 0 } : {}),
   ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length, dangerousUnnamed: dangerousUnnamedIn(box.rows) } : {}),
   ...(box && mrnMissingIn(box.rows) ? { exportMrn: mrnMissingIn(box.rows)! } : {}),
+  ...(box && restsOpenIn(box.rows) > 0 ? { restOpen: restsOpenIn(box.rows) } : {}),
 });
 
 /** What the morning view adds to them (Council Outlay 19, K6, K11), on the board and on the sailing's own page; each left out where it is not known. */
-export const todayMarks = (sailingId: string, inHub: ReadonlyMap<string, { missing: number; of: number }> | null, checklists: ReadonlyMap<string, { done: number; of: number }> | null) => {
+export const todayMarks = (sailingId: string, inHub: ReadonlyMap<string, { missing: number; of: number }> | null, checklists: ReadonlyMap<string, { done: number; of: number; overdue?: string[] }> | null) => {
   const [hub, checklist] = [inHub?.get(sailingId), checklists?.get(sailingId)];
   return { ...(hub ? { inHub: hub } : {}), ...(checklist ? { checklist } : {}) };
 };

@@ -39,6 +39,8 @@ export const WAREHOUSE_FLOOR_ENDPOINTS: readonly string[] = [
   "warehouseContainerSetStuffed",
   "warehouseContainerStamp",
   "warehouseContainerCustomsUnload",
+  // The loading plan of the box being stuffed, to read only (Council Outlay 19, W7): nothing else of the planner.
+  "warehouseContainerLoadingPlan",
   // The stock count: the zones to count, the counts, scanning and finishing one.
   "warehouseZoneList",
   "stockCountList",

@@ -37,6 +37,28 @@ export class CoLoadingSailingLists extends CoLoadingSailingCargo {
     return row ?? null;
   }
 
+  /** The live sailing, or the cancelled one (Council Outlay 19, K14): for its page, its history and its customers to tell only. All else goes by `get`, so nothing of a cancelled one is changed or offered. */
+  async getKept(id: string, companyId: string): Promise<CoLoadingSailingRecord | null> {
+    if (!isUuid(id)) return null;
+    const [row] = await db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.id, id), eq(sailings.companyId, companyId), or(isNull(sailings.deletedAt), isNotNull(sailings.cancelledAt))))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** The cancelled sailings of these services, the last one first. `since`: only those cancelled from then on. */
+  async cancelledOf(serviceIds: string[], companyId: string, limit: number, since?: Date): Promise<CoLoadingSailingRecord[]> {
+    if (serviceIds.length === 0) return [];
+    return db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNotNull(sailings.cancelledAt), since ? gte(sailings.cancelledAt, since) : undefined))
+      .orderBy(desc(sailings.cancelledAt), desc(sailings.id))
+      .limit(limit);
+  }
+
   /** The live sailing that has this Master Job as its own, if any: a Master Job belongs to one sailing. */
   async sailingOfMasterJob(masterJobId: string, companyId: string): Promise<CoLoadingSailingRecord | null> {
     const [row] = await db.select().from(sailings).where(and(eq(sailings.companyId, companyId), eq(sailings.masterJobId, masterJobId), isNull(sailings.deletedAt))).limit(1);

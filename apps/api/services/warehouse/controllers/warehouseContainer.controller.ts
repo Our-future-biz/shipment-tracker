@@ -3,7 +3,7 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import { containerService } from "../services/container.service";
-import type { ContainerStampKind, ContainerTallyInput, WarehouseContainerItem } from "../interfaces/records.interfaces";
+import type { ContainerLoadingPlan, ContainerStampKind, ContainerTallyInput, WarehouseContainerItem } from "../interfaces/records.interfaces";
 import type { CustomsUnloadHow } from "../services/containerSeam";
 
 // One container, many positions (houses): the stuffing plan of an export container, the
@@ -39,6 +39,15 @@ export const warehouseContainerGet = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse/containers/:id" },
   async ({ id }: { id: string }): Promise<ContainerResponse> => {
     return { container: await containerService.detail(id, getAuthData()!.companyID) };
+  },
+);
+
+// The loading plan of the box, from the Co-Loading sailing its houses are booked on (Council Outlay 19, W7): read only, no money.
+// Floor mode reads it too (lib/warehouseFloor).
+export const warehouseContainerLoadingPlan = api(
+  { expose: true, auth: true, method: "GET", path: "/warehouse/containers/:id/loading-plan" },
+  async ({ id }: { id: string }): Promise<ContainerLoadingPlan> => {
+    return containerService.loadingPlan(id, getAuthData()!.companyID);
   },
 );
 

@@ -265,7 +265,7 @@ describe("the company's planning share", () => {
     await expect(service.saveChecklist("import", ["A", "a"], MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     settings.get.mockResolvedValue({ companyId: COMPANY, planningVolumePct: 85, checklistImport: ["Booking confirmed", "Devanned"], checklistExport: null });
     const saved = await service.saveChecklist("import", [" Booking confirmed ", "Devanned", ""], MANAGER);
-    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], JANA, 85, undefined);
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], JANA, 85, undefined, undefined);
     // A row made for the checklist alone still plans with the starting figure.
     expect(saved).toMatchObject({ changed: false, checklistImport: ["Booking confirmed", "Devanned"] });
     expect(saved.checklistExport).toHaveLength(6);
@@ -378,7 +378,7 @@ describe("a save over a colleague's change since the dialog opened", () => {
     expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, JANA, 85);
     settings.saveChecklist.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.saveChecklist("export", ["A"], MANAGER, ["B"])).rejects.toMatchObject(refusal("The checklist for export sailings was"));
-    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "export", ["A"], JANA, 85, ["B"]);
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "export", ["A"], JANA, 85, ["B"], undefined);
     settings.saveWaitingFrom.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.saveWaitingFrom("2026-12-01", MANAGER, null)).rejects.toMatchObject(refusal("The day the waiting lists count from was"));
     expect(settings.saveWaitingFrom).toHaveBeenCalledWith(COMPANY, "2026-12-01", JANA, 85, null);

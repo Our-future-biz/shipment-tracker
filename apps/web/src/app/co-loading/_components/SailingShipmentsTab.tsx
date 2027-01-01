@@ -15,13 +15,14 @@ import {
   SearchOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
+import type { interfaces } from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
 import { LinkedDiffersModal, type LinkedDiffers } from "@/components/coLoading/LinkedDiffersModal";
 import { ConfirmBookings, type JustLinked } from "./ConfirmBookings";
-import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingRest, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
@@ -35,7 +36,7 @@ import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, leftOutWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard, safetyPapersWords } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, leftOutWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard, safetyPapersWords } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, type LoadListKind } from "@/lib/loadList";
 import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
@@ -44,6 +45,9 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
 import { canLoadPart, NOTHING_SAID, reasonMissing, SHORT_REASONS, type Said } from "../_lib/agentRecord";
 import { LoadedPartModal } from "./LoadedPartModal";
+import { RestModal } from "./RestModal";
+import { TakenOffList } from "./TakenOffList";
+import { restLine } from "../_lib/rest";
 import { CustomsCell } from "./CustomsCell";
 import { NoMrnModal } from "./NoMrnModal";
 import { ReasonFields } from "./ReasonFields";
@@ -161,7 +165,7 @@ export function SailingShipmentsTab({
       <div className="flex flex-col items-start gap-0.5">
         <Tooltip title={warehouseStateHint(w, businessDateTime)}>
           <span>
-            <Pill tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
+            <Pill className="!whitespace-normal" tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
           </span>
         </Tooltip>
         {lines.map((l) => (
@@ -235,6 +239,9 @@ export function SailingShipmentsTab({
   const { user } = useAuth();
   const allowedMarks = marksAllowed(sailing, canManageServices(user?.role));
   const [loadingPart, setLoadingPart] = useState<{ id: string; jobNumber: string; colli: number } | null>(null);
+  // Where the colli that were not loaded went (Council Outlay 19, W4).
+  const [resting, setResting] = useState<{ id: string; jobNumber: string; rest: interfaces.RestOfShipment } | null>(null);
+  const sayRest = useSailingRest(sailing.id);
   const loadPartItem = {
     key: LOAD_PART,
     disabled: !allowedMarks.includes("loaded"),
@@ -645,6 +652,17 @@ export function SailingShipmentsTab({
                     </Dropdown>
                       {part.hubFromWarehouse && loadStateOf(part) === "in_hub" && <span className="block text-[11px] text-slate-500">from our warehouse</span>}
                       {part.loadNote && <span className="block text-[11px] text-slate-600 [overflow-wrap:anywhere]">{part.loadNote}</span>}
+                      {part.rest && (
+                        <button
+                          type="button"
+                          className={`block cursor-pointer border-0 bg-transparent p-0 text-left text-[11px] underline decoration-dotted underline-offset-2 [overflow-wrap:anywhere] disabled:cursor-default disabled:no-underline ${restLine(part.rest).open ? "font-semibold text-amber-700" : "text-slate-600"}`}
+                          disabled={closed}
+                          aria-label={`${s.jobNumber}: ${restLine(part.rest).text}`}
+                          onClick={() => setResting({ id: s.id, jobNumber: s.jobNumber, rest: part.rest! })}
+                        >
+                          {restLine(part.rest).text}
+                        </button>
+                      )}
                     </>
                   )}
                 </td>
@@ -762,29 +780,8 @@ export function SailingShipmentsTab({
       {removed.length > 0 && (
         <details className="border-t border-slate-100 px-4 py-3">
           <summary className="cursor-pointer text-[13px] font-medium text-slate-700">Taken off this sailing {removedCountWords(removed.length)}</summary>
-          <div className="relative mt-2 overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse">
-              <thead>
-                <tr>
-                  <th className={TH}>Shipment</th>
-                  <th className={TH}>Customer</th>
-                  <th className={TH}>Taken off</th>
-                  <th className={TH}>By</th>
-                  <th className={TH}>Why</th>
-                </tr>
-              </thead>
-              <tbody>
-                {removed.map((r) => (
-                  <tr key={`${r.shipmentId}-${r.removedAt}`}>
-                    <td className={`${TD} ${REF} font-semibold`}>{r.jobNumber || EMPTY_CELL}</td>
-                    <td className={TD}>{cell(r.customer)}</td>
-                    <td className={`${TD} whitespace-nowrap tabular-nums`}>{businessDateTime(r.removedAt)}</td>
-                    <td className={TD}>{cell(r.removedByName)}</td>
-                    <td className={TD}>{removedReasonWords(r)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mt-2">
+            <TakenOffList removed={removed} />
           </div>
         </details>
       )}
@@ -827,6 +824,17 @@ export function SailingShipmentsTab({
             await refetchMasterJob();
             throw err;
           }
+        }}
+      />
+      <RestModal
+        shipment={resting}
+        onClose={() => setResting(null)}
+        sailing={sailing}
+        saving={sayRest.isPending}
+        onSay={async (said) => {
+          if (!resting) return;
+          await sayRest.mutateAsync({ shipmentId: resting.id, ...said });
+          message.success(said.decision ? `${resting.jobNumber}: where the rest went is saved` : `${resting.jobNumber}: the rest is open again`);
         }}
       />
       <LoadedPartModal

@@ -11,9 +11,10 @@
 import { countedAs } from "./coLoadingAgentMeasure";
 import { sinceLinked } from "./coLoadingCargoChange";
 import { loadNoteOf } from "./coLoadingAgentRecord";
+import { restOf, type RestLink } from "./coLoadingRest";
 import { aboard, loadStateOf } from "./coLoadingLoadState";
-import type { ContainerCapacity } from "../../../lib/containerCapacity";
-import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking, MeasuredFigures } from "../interfaces/interfaces";
+import { containerCapacity, type ContainerCapacity } from "../../../lib/containerCapacity";
+import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking, ContainerFill, MeasuredFigures } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
 import { cargoTotals, NOT_STACKABLE } from "./cargoProjection";
 import { chargeKindOf, dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
@@ -50,6 +51,8 @@ export interface BoxShipment {
   shortReason?: string;
   shortNote?: string;
   loadedColli?: number | null;
+  /** Where the colli that were not loaded went (lib/coLoadingRest). */
+  rest?: Omit<RestLink, "loadState" | "loadedColli">;
   /** Whether it was dangerous goods on the day it was linked; null or left out when not remembered. */
   dangerousAtLink?: boolean | null;
   pcs: string | null;
@@ -114,6 +117,25 @@ const unnamedGoods = (lines: readonly DangerousLine[]): boolean => !lines.some(g
 /** The dangerous-goods classes among these marks ("UN 1263 · class 3" → "3"), each once, in order. */
 export const adrClassesOf = (adr: readonly string[]): string[] => [...new Set(adr.flatMap((a) => /class (\S+)/.exec(a)?.[1] ?? []))].sort();
 
+/** The rest of a shipment loaded in part, as its row has it. */
+const restField = (s: BoxShipment, colli: number) => {
+  const rest = restOf({ ...s.rest, loadState: s.loadState, loadedColli: s.loadedColli }, colli);
+  return rest ? { rest } : {};
+};
+
+/**
+ * What cargo nothing may stand on takes of the box beyond its own volume, in cbm (Council Outlay 19, W8): the room above
+ * each such piece up to the roof, `insideHeightCm`. 0 for a line without its length, width, height or pieces: not known.
+ */
+export function roomAbove(lines: readonly Pick<BoxShipment["cargoDimensions"][number], "pieces" | "lengthCm" | "widthCm" | "heightCm" | "stackable">[], insideHeightCm: number): number {
+  return lines
+    .filter((l) => NOT_STACKABLE_WORDS.includes(l.stackable))
+    .reduce((sum, l) => {
+      const [pieces, length, width, height] = [l.pieces, l.lengthCm, l.widthCm, l.heightCm].map(cargoNum) as [number, number, number, number];
+      return pieces > 0 && length > 0 && width > 0 && height > 0 ? sum + (pieces * length * width * Math.max(0, insideHeightCm - height)) / 1_000_000 : sum;
+    }, 0);
+}
+
 const round = (n: number, decimals: number) => Math.round(n * 10 ** decimals) / 10 ** decimals;
 const yes = (v: string) => v.trim().toLowerCase() === "yes";
 
@@ -157,6 +179,56 @@ export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerou
 
 /** How many shipments in the box are dangerous goods with no UN number and class: what holds its closing. */
 export const dangerousUnnamedIn = (rows: readonly Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState" | "dangerousUnnamed">[]): number => rows.filter((r) => dangerousAboard(r) && r.dangerousUnnamed === true).length;
+
+/** One container of a Master Job: who is in it, and - of a shipment in several - the part that is in this one (services/containerParts). */
+export interface ContainerLineOfBox {
+  containerNumber: string;
+  type: string;
+  shipmentIds: readonly string[];
+  parts: readonly { shipmentId: string; weightKg: number; volumeCbm: number }[];
+}
+
+/**
+ * Each container's own meters (Council Outlay 19, W5), by the limits one container has: two containers together may be
+ * within their limits while one of them is over. Null while the Master Job has fewer than two containers, or names nobody of
+ * this box in any. A shipment in several is counted in each by its part; with no part given it is named, not counted.
+ */
+export function containerFills(lines: readonly ContainerLineOfBox[], rows: readonly BoxUtilizationRow[], sailingType: string, planning: Pick<BoxPlanning, "planningPct" | "inlandWeightKg">): BoxUtilization["perContainer"] | null {
+  const inBox = rows.filter(aboard);
+  const named = new Map<string, number>();
+  for (const l of lines) for (const id of new Set(l.shipmentIds)) named.set(id, (named.get(id) ?? 0) + 1);
+  if (lines.length < 2 || !inBox.some((r) => named.has(r.shipmentId))) return null;
+  const containers = lines.map((l): ContainerFill => {
+    const containerType = l.type.trim() || sailingType;
+    const capacity = containerCapacity(containerType, planning.planningPct / 100);
+    const own = inBox.filter((r) => l.shipmentIds.includes(r.shipmentId));
+    const partUnknown: string[] = [];
+    let [weightKg, volumeCbm] = [0, 0];
+    for (const r of own) {
+      const part = named.get(r.shipmentId)! > 1 ? l.parts.find((p) => p.shipmentId === r.shipmentId) : r;
+      if (!part || !(part.weightKg > 0) || !(part.volumeCbm > 0)) {
+        // One in this container alone with a figure missing is named by the sailing's own warning.
+        if (part !== r) partUnknown.push(r.jobNumber);
+      }
+      weightKg += part?.weightKg ?? 0;
+      volumeCbm += part?.volumeCbm ?? 0;
+    }
+    const weightLimit = capacity ? Math.min(capacity.standardKg, planning.inlandWeightKg ?? Infinity) : null;
+    return {
+      containerNumber: l.containerNumber.trim(),
+      containerType,
+      volume: capacity && capacity.planningCbm !== null && capacity.insideCbm !== null ? meterOf(round(volumeCbm, 3), capacity.planningCbm, capacity.insideCbm, 3) : null,
+      weight: capacity && weightLimit !== null ? meterOf(round(weightKg, 1), weightLimit, capacity.maxKg, 1) : null,
+      shipments: own.length,
+      partUnknown,
+    };
+  });
+  return { containers, notPlaced: inBox.filter((r) => !named.has(r.shipmentId)).map((r) => r.jobNumber).sort() };
+}
+
+/** How many of these containers are over a limit of their own. */
+export const containersOver = (containers: readonly Pick<ContainerFill, "volume" | "weight">[]): number =>
+  containers.filter((c) => [c.volume, c.weight].some((m) => m?.state === "over" || m?.state === "beyond")).length;
 
 /**
  * The fill of a box. `capacity` is null for a container type the capacity table does not have. An
@@ -208,6 +280,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       lateReason: (s.linkedNote ?? "").trim(),
       loadState: loadStateOf(s.loadState),
       loadNote: loadNoteOf(s, declared.colli),
+      ...restField(s, declared.colli),
       sinceLinked: sinceLinked({ weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3) }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
       ...(s.accepted ? { declared: { colli: declared.colli, weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3), weightMissing: !(declared.weightKg > 0) || partial.weight, volumeMissing: !(declared.volumeCbm > 0) || partial.volume } } : {}),
     };
@@ -222,7 +295,11 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
   const waitingKg = round(waiting.reduce((n, b) => n + b.weightKg, 0), 1);
   const waitingCbm = round(waiting.reduce((n, b) => n + b.volumeCbm, 0), 3);
   const meter = (loaded: number, booked: number, limit: number, max: number, decimals: number): BoxMeter => ({ ...meterOf(round(loaded + booked, decimals), limit, max, decimals), ...(booked > 0 ? { waiting: booked } : {}) });
-  const volume = capacity && capacity.planningCbm !== null && capacity.insideCbm !== null ? meter(volumeCbm, waitingCbm, capacity.planningCbm, capacity.insideCbm, 3) : null;
+  const volumeMeter = capacity && capacity.planningCbm !== null && capacity.insideCbm !== null ? meter(volumeCbm, waitingCbm, capacity.planningCbm, capacity.insideCbm, 3) : null;
+  const inside = capacity?.insideHeightCm ?? null;
+  const aboardIds = new Set(inBox.map((r) => r.shipmentId));
+  const above = volumeMeter && inside !== null ? shipments.filter((s) => aboardIds.has(s.id)).reduce((sum, s) => sum + roomAbove(s.cargoDimensions, inside), 0) : 0;
+  const volume = volumeMeter && above > 0 ? { ...volumeMeter, nonStackable: { cbm: round(volumeMeter.used + above, 3), pct: wholePct(volumeMeter.used + above, volumeMeter.limit) } } : volumeMeter;
   const weight = capacity && weightLimit !== null ? meter(weightKg, waitingKg, weightLimit, capacity.maxKg, 1) : null;
   const fuller = volume && weight ? (volume.pct > weight.pct ? "volume" : "weight") : volume ? "volume" : weight ? "weight" : null;
   const fullPct = fuller === "volume" ? volume!.pct : fuller === "weight" ? weight!.pct : null;

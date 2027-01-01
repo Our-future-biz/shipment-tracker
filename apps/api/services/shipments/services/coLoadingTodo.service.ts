@@ -42,7 +42,7 @@ class CoLoadingTodoService {
   }
 
   private async sailing(id: string, companyId: string): Promise<void> {
-    if (!isUuid(id) || !(await coLoadingSailingRepository.get(id, companyId))) throw APIError.notFound("Sailing not found");
+    if (!isUuid(id) || !(await coLoadingSailingRepository.getKept(id, companyId))) throw APIError.notFound("Sailing not found");
   }
 }
 

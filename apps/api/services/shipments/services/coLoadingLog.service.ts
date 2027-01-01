@@ -1,11 +1,13 @@
 import { APIError } from "encore.dev/api";
 import type { SailingLog } from "../interfaces/interfaces";
+import { dueDatesOf, dueFor, withDue } from "../lib/coLoadingChecklistDue";
 import { checklistFor, checklistOf, SAILING_NOTE_MAX, sailingHistory, tickRefusal } from "../lib/coLoadingLog";
 import { userNameOf } from "../lib/userName";
 import { coLoadingLogRepository as repo, NoteChangedMeanwhile } from "../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository as sailingRepo } from "../repositories/coLoadingSailing.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
+import { masterJobArrivalsOf, toItem, today } from "./coLoadingSailingShared";
 import { coLoadingServiceService } from "./coLoadingService.service";
 
 // A sailing's checklist, hand-over note and history (Council Outlay 14, C5). Read by everyone; a
@@ -18,18 +20,23 @@ class CoLoadingLogService {
     return row;
   }
 
+  /** Of a cancelled sailing too: its history stays. */
   async log(id: string, companyId: string): Promise<SailingLog> {
-    const sailing = await this.sailing(id, companyId);
-    const [service, setting, ticks, changes, links, agentRecord] = await Promise.all([
+    const sailing = await sailingRepo.getKept(id, companyId);
+    if (!sailing) throw APIError.notFound("Sailing not found");
+    const [service, setting, ticks, changes, links, agentRecord, arrivals] = await Promise.all([
       coLoadingServiceService.get(sailing.serviceId, companyId),
       coLoadingSettingRepository.get(companyId),
       repo.ticks(sailing.id, companyId),
       repo.sailingChanges(sailing.id, companyId),
       repo.historyLinks(sailing.id, companyId),
       coLoadingAgentRecordService.ofSailing(sailing.id, companyId, null),
+      masterJobArrivalsOf([sailing], () => null, companyId),
     ]);
+    const steps = checklistFor(setting, service.direction);
     return {
-      checklist: checklistOf(checklistFor(setting, service.direction), ticks),
+      // No step of a cancelled sailing is due.
+      checklist: withDue(checklistOf(steps, ticks), sailing.cancelledAt ? [] : dueFor(setting, service.direction, steps), dueDatesOf({ ...toItem(sailing, service), ...arrivals.get(sailing.id) }), sailing.stage, today()),
       note: sailing.note,
       noteByName: sailing.noteByName,
       noteAt: sailing.noteAt ? sailing.noteAt.toISOString() : null,

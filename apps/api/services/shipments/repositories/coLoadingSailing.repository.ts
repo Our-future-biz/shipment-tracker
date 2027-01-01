@@ -16,6 +16,9 @@ import { type LinkOutcome, LinkedMeanwhile, type MoveJudge, type MoveOutcome, ty
 import { CoLoadingSailingLists } from "./coLoadingSailingLists";
 export { type DepartureLinkRow, type LinkOutcome, type LinkedCargo, type MoveJudge, type MoveOutcome, type RemovalJudge, SLIPPED_DAYS, type SaidOfMark, type SailingChange, SailingChangedMeanwhile, type SailingShown, type WithinBox, endLeftBehind, heldLive, slippedSince } from "./coLoadingSailingShared";
 
+/** Nobody has said where a rest went: a mark given anew asks it anew (lib/coLoadingRest). */
+const NO_REST = { restDecision: "", restSailingId: null, restNote: "", restByName: "", restAt: null } as const;
+
 // A Co-Loading service's sailings (lib/coLoadingSailing), always read within one company.
 class CoLoadingSailingRepository extends CoLoadingSailingLists {
   /**
@@ -87,7 +90,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
       if (!change) return now;
       if (marks.markLoaded(now.stage)) {
         const at = new Date();
-        const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, shortReason: "", shortNote: "", loadedColli: null, updatedAt: at }).where(unmarked).returning({ id: links.id });
+        const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, shortReason: "", shortNote: "", loadedColli: null, ...NO_REST, updatedAt: at }).where(unmarked).returning({ id: links.id });
         if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", reason: marks.loadedWords ?? "", changedById: by.id, changedByName: by.name });
       }
       const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
@@ -145,7 +148,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
           other.length > 0
             ? await tx
                 .update(links)
-                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "", loadedColli: said?.loadedColli ?? null, updatedAt: at })
+                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "", loadedColli: said?.loadedColli ?? null, ...NO_REST, updatedAt: at })
                 .where(and(eq(links.companyId, companyId), inArray(links.id, other), isNull(links.deletedAt)))
                 .returning({ id: links.id })
             : [];
@@ -159,6 +162,40 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
       if (err instanceof LinkedMeanwhile) return false;
       throw err;
     }
+  }
+
+  /**
+   * Keeps where the rest of a shipment loaded in part went (Council Outlay 19, W4), or takes the word back (""), and records
+   * it. Both sailings are held (heldLive), so the one it goes on is not removed meanwhile; `judge` sees them and the link as
+   * they are then, and returns the words to record or throws to refuse. False when it is not on the sailing.
+   */
+  async setRest(
+    sailingId: string,
+    shipmentId: string,
+    companyId: string,
+    rest: { decision: string; toSailingId: string | null; note: string },
+    by: { id: string; name: string },
+    judge: (link: { loadState: string; loadedColli: number | null; restAt: Date | null; restByName: string }, from: CoLoadingSailingRecord, to: CoLoadingSailingRecord | null) => string,
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const held = await heldLive(tx, [...new Set([sailingId, ...(rest.toSailingId ? [rest.toSailingId] : [])])], companyId);
+      const from = held.find((s) => s.id === sailingId);
+      if (!from) return false;
+      const [link] = await tx
+        .select({ id: links.id, loadState: links.loadState, loadedColli: links.loadedColli, restAt: links.restAt, restByName: links.restByName })
+        .from(links)
+        .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt)))
+        .for("update");
+      if (!link) return false;
+      const words = judge(link, from, rest.toSailingId ? (held.find((s) => s.id === rest.toSailingId) ?? null) : null);
+      const at = new Date();
+      await tx
+        .update(links)
+        .set({ ...(rest.decision ? { restDecision: rest.decision, restSailingId: rest.toSailingId, restNote: rest.note, restByName: by.name, restAt: at } : NO_REST), updatedAt: at })
+        .where(eq(links.id, link.id));
+      await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "rest", oldNote: "", newNote: words, changedById: by.id, changedByName: by.name });
+      return true;
+    });
   }
 
   /**
@@ -396,6 +433,35 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
     });
   }
 
+  /**
+   * Cancels a sailing (Council Outlay 19, K14), under the lock a link, a move and a booking wait for: it goes off every list
+   * as a removed one does, and keeps who cancelled it, when and why (getKept). `judge` sees its stage, how many live shipments
+   * it still holds and how many agents' bookings wait on it, and throws to refuse. What it had: the MCZ number of its Master
+   * Job, which stays, and the containers with a cost a person set. Null when the sailing is not found.
+   */
+  async cancelJudged(id: string, companyId: string, by: ChangedBy, reason: string, judge: (stage: string, linkedShipments: number, waitingBookings: number) => void): Promise<{ masterJob: string | null; costedContainers: number[] } | null> {
+    return db.transaction(async (tx) => {
+      const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
+      const [now] = await tx.select().from(sailings).where(live).for("update");
+      if (!now) return null;
+      const [linked] = await tx
+        .select({ n: count() })
+        .from(links)
+        .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+        .where(and(eq(links.companyId, companyId), eq(links.sailingId, id), isNull(links.deletedAt), isNull(shipmentTable.deletedAt)));
+      judge(now.stage, linked?.n ?? 0, await bookingsWaiting(tx, id, companyId));
+      const [masterJob] = now.masterJobId
+        ? await tx.select({ mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(and(eq(masterJobTable.id, now.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+        : [];
+      const costedContainers = await coLoadingBoxCostRepository.costedContainers(id, companyId, tx);
+      const at = new Date();
+      await tx.update(sailings).set({ deletedAt: at, updatedAt: at, cancelledAt: at, cancelledByName: by.name, cancelReason: reason }).where(live);
+      await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cancelled", oldNote: "", newNote: reason, changedById: by.id, changedByName: by.name });
+      await coLoadingChangeRepository.record(tx, companyId, now.serviceId, [{ kind: "sailing_cancelled", oldValue: removedSailingWords(now, isSailingStage(now.stage) ? SAILING_STAGE_LABEL[now.stage] : now.stage), newValue: reason }], by);
+      return { masterJob: masterJob?.mczNumber ?? null, costedContainers };
+    });
+  }
+
   /** Moves the shipment from one sailing to another in one turn: moveMany of one. */
   async move(fromSailingId: string, toSailingId: string, shipmentId: string, companyId: string, by: { id: string; name: string }, note: string, judge: MoveJudge): Promise<MoveOutcome> {
     return this.moveMany(fromSailingId, toSailingId, [shipmentId], companyId, by, note, judge);
@@ -441,8 +507,9 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
    * false when one of them was not on it, or the sailing is gone. With `judge`, the sailing is held
    * first (heldLive): it sees the sailing as it is then and returns the reason the links keep - asked
    * once the sailing is no longer Open (Owl Council 2, C11) - or throws to refuse: nothing is taken off then.
+   * `why`: "cancelled" for those sent to the waiting list with their sailing (Council Outlay 19, K14).
    */
-  async unlinkMany(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge?: RemovalJudge): Promise<boolean> {
+  async unlinkMany(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge?: RemovalJudge, why: "removed" | "cancelled" = "removed"): Promise<boolean> {
     try {
       return await db.transaction(async (tx) => {
         let note = "";
@@ -453,7 +520,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         }
         const off = await tx
           .update(links)
-          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed", removedNote: note, leftBehindMasterJobId: keepLeftBehind })
+          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: why, removedNote: note, leftBehindMasterJobId: keepLeftBehind })
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
           .returning({ id: links.id });
         if (off.length !== shipmentIds.length) throw new LinkedMeanwhile();

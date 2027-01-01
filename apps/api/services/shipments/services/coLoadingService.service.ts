@@ -6,10 +6,11 @@ import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { SCREENING_VALID_DAYS } from "../../../lib/screening";
 import { isUuid } from "../../../lib/uuid";
-import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
+import type { ChecklistDue, CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
+import { cleanDue, dueFor } from "../lib/coLoadingChecklistDue";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { coordinatorsProblem } from "../lib/coLoadingAgentRecord";
 import { stillWithAgentRefusal } from "../lib/coLoadingAgentQueue";
@@ -133,6 +134,8 @@ class CoLoadingServiceService {
       canEdit: canManageServices(role),
       checklistImport: checklistFor(row, "import"),
       checklistExport: checklistFor(row, "export"),
+      checklistImportDue: dueFor(row, "import", checklistFor(row, "import")),
+      checklistExportDue: dueFor(row, "export", checklistFor(row, "export")),
       waitingFrom: row?.waitingFrom ?? null,
       screeningValidDays: row?.screeningValidDays ?? SCREENING_VALID_DAYS,
     };
@@ -160,12 +163,14 @@ class CoLoadingServiceService {
     return this.settings(actor.companyID, actor.role);
   }
 
-  /** A manager sets the steps of the sailings' checklist, for import or for export services (Council Outlay 14, C5, D12). `expected`: the steps the dialog showed. */
-  async saveChecklist(direction: string, steps: string[], actor: { userID: string; companyID: string; role: string }, expected?: string[]): Promise<CoLoadingSettings> {
+  /** A manager sets the steps of the sailings' checklist, for import or for export services (Council Outlay 14, C5, D12). `expected`: the steps the dialog showed; `due`: when they are due (Council Outlay 19, K13), left out they stay as they are. */
+  async saveChecklist(direction: string, steps: string[], actor: { userID: string; companyID: string; role: string }, expected?: string[], due?: ChecklistDue[], expectedDue?: ChecklistDue[]): Promise<CoLoadingSettings> {
     if (!isChecklistDirection(direction)) throw APIError.invalidArgument("Say whether the checklist is for import or for export.");
     const cleaned = cleanChecklist(steps);
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
-    await unlessChanged(`The checklist for ${direction} sailings was`, coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected));
+    const days = due && cleanDue(cleaned.steps, due);
+    if (days && "error" in days) throw APIError.invalidArgument(days.error);
+    await unlessChanged(`The checklist for ${direction} sailings was`, coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected, days && { set: days.due, expected: expectedDue }));
     return this.settings(actor.companyID, actor.role);
   }
 

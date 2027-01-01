@@ -33,7 +33,7 @@ export function scopedBoard(board: Board, scope: { direction?: BoardDirection | 
   const services = (scope.mineOf ? coordinatedBy(board.services, scope.mineOf) : board.services).filter((s) => !scope.direction || s.direction === scope.direction);
   const ids = new Set(services.map((s) => s.id));
   const own = <T extends { serviceId: string }>(list: readonly T[]) => list.filter((x) => ids.has(x.serviceId));
-  return { ...board, services, sailings: own(board.sailings), onTheWater: own(board.onTheWater), ...(board.slippedBefore ? { slippedBefore: own(board.slippedBefore) } : {}) };
+  return { ...board, services, sailings: own(board.sailings), onTheWater: own(board.onTheWater), ...(board.slippedBefore ? { slippedBefore: own(board.slippedBefore) } : {}), ...(board.cancelledToTell ? { cancelledToTell: own(board.cancelledToTell) } : {}) };
 }
 
 const isOver = (s: Sailing) => [s.fill?.volume, s.fill?.weight].some((m) => m?.state === "over" || m?.state === "beyond");
@@ -60,9 +60,13 @@ export interface TodayCount {
   hint: string;
 }
 
+/** The customers not told, with those of the cancelled sailings; null while none of it is known. */
+const toldOf = (n: number | null, cancelled: number): number | null => (n === null && cancelled === 0 ? null : (n ?? 0) + cancelled);
+
 /** The Today strip: six counts of the board, each of which opens the board with only those. `today` is YYYY-MM-DD. */
 export function todayCounts(board: Board, today: string): TodayCount[] {
   const both = [...board.sailings, ...board.onTheWater];
+  const cancelled = sum((board.cancelledToTell ?? []).map((s) => s.notTold ?? 0));
   const known = <T,>(list: readonly T[], of: (x: T) => number | undefined): number | null => (list.length > 0 && list.every((x) => of(x) === undefined) ? null : sum(list.map((x) => of(x) ?? 0)));
   return [
     { key: "cutoff", label: "Cut-off within 3 days", n: board.sailings.filter((s) => cutoffState(s.cutoffDate, today, s.cutoffTime) === "near").length, tone: "amber", hint: "Sailings whose cut-off is today or in the next 3 days" },
@@ -75,7 +79,7 @@ export function todayCounts(board: Board, today: string): TodayCount[] {
     },
     { key: "over", label: "Boxes over the limit", n: board.sailings.filter(isOver).length, tone: "red", hint: "Sailings still to leave with more volume or weight than the box takes" },
     { key: "agent", label: "Agent waiting for us", n: known(board.services, (s) => s.agentWaiting), tone: "amber", hint: "What handling agents wait for: bookings, proposed boxes, changes, charges and files to answer" },
-    { key: "told", label: "Customers not told", n: known(both, (s) => s.notTold), tone: "amber", hint: "Shipments rolled to another sailing, or sailed, whose customer nobody has told yet" },
+    { key: "told", label: "Customers not told", n: toldOf(known(both, (s) => s.notTold), cancelled), tone: "amber", hint: "Shipments rolled to another sailing, off a cancelled one, or sailed, whose customer nobody has told yet" },
     { key: "waiting", label: "With no sailing", n: waitingOnce(board.services), tone: "slate", hint: "Shipments of the services that are on no sailing yet" },
   ];
 }
@@ -91,6 +95,14 @@ export function weekOf(day: string): { from: string; to: string } {
 /** A service in the board's first list: its marks, and how many of its sailings slipped longer ago than the board lists. */
 export type BoardServiceRow = Service & { flags: AttentionFlag[]; older: string };
 export type BoardSailingRow = Sailing & { flags: AttentionFlag[] };
+
+/** The cancelled sailings the board names under `show` (Council Outlay 19, K14): with everything and under what needs a look, and those with customers to tell under that count. */
+export const cancelledShown = (board: Pick<Board, "cancelledToTell">, show: BoardShow | null): interfaces.CancelledSailing[] =>
+  show === null || show === "look" ? (board.cancelledToTell ?? []) : show === "told" ? (board.cancelledToTell ?? []).filter((s) => (s.notTold ?? 0) > 0) : [];
+
+/** What is still to do on a cancelled sailing: "3 customers to tell · 1 to put right by hand". */
+export const cancelledToDo = (s: Pick<interfaces.CancelledSailing, "notTold" | "toPutRight">): string =>
+  [(s.notTold ?? 0) > 0 && (s.notTold === 1 ? "1 customer to tell" : `${s.notTold} customers to tell`), (s.toPutRight ?? 0) > 0 && `${s.toPutRight} to put right by hand`].filter(Boolean).join(" · ");
 
 /**
  * What the board shows: all of it, or with `show` only what it asks for - each list then holds just its own matches.

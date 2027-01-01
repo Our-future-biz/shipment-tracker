@@ -8,6 +8,7 @@ import { CheckCircleOutlined, DownOutlined, MobileOutlined, RightOutlined } from
 import { useWarehouseContainer, useWarehouseContainers, type ContainerStampKind, type WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
+import { boxPlanHref } from "@/lib/warehouseHand";
 import { formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { KPI_TILE_CLASS, KpiTile } from "@/components/KpiTile";
@@ -158,6 +159,16 @@ export function ContainerDetail({ id }: { id: string }) {
                         </Link>
                       </span>
                     ))}
+                    {/* How the box is to be stuffed (Council Outlay 19, W7): the plan saved last for that sailing. */}
+                    {kind === "export" && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <Link href={boxPlanHref(c.id)} className={`${LINK} font-semibold`}>
+                          Loading plan
+                        </Link>
+                      </>
+                    )}
                   </span>
                 )}
                 {/* A box made from a Master Job shows the vessel, voyage and booking as the Master Job holds them now

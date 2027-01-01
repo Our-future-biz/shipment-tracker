@@ -43,6 +43,9 @@ export interface ChecklistItem {
   doneAt: string | null;
   /** Ticked on this sailing, but no longer a step of the company's list: shown until it is unticked. */
   offList?: true;
+  /** When it is due, and that its day has passed unticked (Council Outlay 19, K13; lib/coLoadingChecklistDue). */
+  due?: { words: string; day: string | null };
+  overdue?: true;
 }
 
 /** A sailing's checklist: the list's steps in order, each with its tick, then the ticks of steps the list no longer has. */
@@ -84,6 +87,9 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   const base = { at: c.changedAt.toISOString(), by: c.changedByName };
   const words = (v: string) => v || "none";
   if (c.kind === "stage") return { ...base, kind: "stage", text: `Stage: ${words(c.oldNote)} → ${words(c.newNote)}` };
+  if (c.kind === "cancelled") return { ...base, kind: "stage", text: `Sailing cancelled: ${c.newNote}` };
+  // Where the rest of a shipment loaded in part went (lib/coLoadingRest restWords): the sentence is kept whole.
+  if (c.kind === "rest") return { ...base, kind: "changed", text: c.newNote };
   if (c.kind === "note") return { ...base, kind: "note", text: c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared" };
   if (c.kind === "check") return { ...base, kind: "check", text: c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}` };
   if (c.kind === "master_job") return { ...base, kind: "changed", text: `Master Job: ${words(c.oldNote)} → ${words(c.newNote)}` };
@@ -109,7 +115,7 @@ export interface HistoryLink {
   /** Null while the shipment is still on the sailing. */
   removedAt: Date | null;
   removedByName: string;
-  /** "removed", "moved" or "shipment_deleted"; "" for one taken off before this was kept. */
+  /** "removed", "moved", "cancelled" or "shipment_deleted"; "" for one taken off before this was kept. */
   removedReason: string;
   removedNote: string;
   /** Where a moved shipment went: "WEEK 52"; "" when not known. */
@@ -125,6 +131,7 @@ export function linkEntries(l: HistoryLink, afterLeaving = false): SailingHistor
   if (!l.removedAt) return entries;
   const base = { at: l.removedAt.toISOString(), by: l.removedByName };
   if (l.removedReason === "moved") entries.push({ ...base, kind: "moved", text: `${job} moved to ${l.movedTo || "another sailing"}${l.removedNote ? `: ${l.removedNote}` : ""}` });
+  else if (l.removedReason === "cancelled") entries.push({ ...base, kind: "removed", text: `${job} sent to the waiting list: the sailing was cancelled` });
   else if (l.removedReason === "shipment_deleted") entries.push({ ...base, kind: "removed", text: `${job} left the sailing: the shipment was deleted` });
   else entries.push({ ...base, kind: "removed", text: `${job} removed from the sailing${l.removedNote ? `: ${l.removedNote}` : ""}` });
   return entries;

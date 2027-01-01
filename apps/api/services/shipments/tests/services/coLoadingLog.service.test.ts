@@ -12,10 +12,11 @@ const sailings = vi.hoisted(() => ({ get: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), requireOpen: vi.fn() }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
+vi.mock("../../services/coLoadingSailingShared", () => ({ toItem: (r: object) => ({ etaPort: null, ...r }), masterJobArrivalsOf: async () => new Map(), today: () => "2027-01-04" }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: log.repo, NoteChangedMeanwhile: log.NoteChangedMeanwhile }));
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { ...sailings, getKept: (...of: unknown[]) => sailings.get(...of) } }));
 vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: settings }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 
@@ -101,5 +102,13 @@ describe("the hand-over note", () => {
     await expect(service.setNote(SAILING, "x", null, USER)).rejects.toMatchObject({ code: "not_found" });
     sailings.get.mockResolvedValue(null);
     await expect(service.setNote(SAILING, "x", null, USER)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("a cancelled sailing, and steps with a due day (Council Outlay 19, K13, K14)", () => {
+  it("gives each step its day and marks one past it", async () => {
+    settings.get.mockResolvedValue({ checklistImport: ["Pre-alert", "Seal"], checklistExport: null, checklistImportDue: [{ step: "Pre-alert", days: 2, side: "before", from: "cutoff" }] });
+    sailings.get.mockResolvedValue(sailing({ stage: "open", cutoffDate: "2027-01-05", departureDate: null }));
+    expect((await service.log(SAILING, COMPANY)).checklist).toMatchObject([{ step: "Pre-alert", due: { words: "2 days before cut-off", day: "2027-01-03" }, overdue: true }, { step: "Seal" }]);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentPath, isAgentAccount } from "./agentAccount";
+import { boxPlanHref } from "./warehouseHand";
 import { onlyHomeOf, sentHomeFrom } from "./onlyHome";
 
 describe("accounts with one part of the app only", () => {
@@ -19,6 +20,9 @@ describe("accounts with one part of the app only", () => {
   it("keeps a warehouse hand in floor mode as before, out of the agent portal too", () => {
     expect(sentHomeFrom({ role: "warehouse" }, "/co-loading/agent")).toBe("/warehouse/floor");
     expect(sentHomeFrom({ role: "warehouse" }, "/warehouse/floor/abc")).toBeNull();
+    // Of the planner, the plan of one box and nothing else (Council Outlay 19, W7).
+    expect(sentHomeFrom({ role: "warehouse" }, boxPlanHref("c1"))).toBeNull();
+    for (const path of ["/loading-planner", "/loading-planner/box", "/loading-planner/box/c1/edit", "/loading-planner/abc", "/x/loading-planner/box/c1"]) expect(sentHomeFrom({ role: "warehouse" }, path), path).toBe("/warehouse/floor");
   });
 
   it("sends nobody else anywhere", () => {

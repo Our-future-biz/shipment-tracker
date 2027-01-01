@@ -16,13 +16,15 @@ import { AgentBookingsCard } from "./AgentBookingsCard";
 import { AgentChangesCard } from "./AgentChangesCard";
 import { AgentChargesCard } from "./AgentChargesCard";
 import { AgentPapersCard } from "./AgentPapersCard";
-import { Meter, NoMeter } from "./BoxMeters";
+import { ContainerMeters, Meter, NoMeter } from "./BoxMeters";
+import { RestsComing } from "./RestsComing";
 import {
   fullWords,
   inlandWords,
   isAboard,
   leftOutWords,
   planningWords,
+  pooledWords,
   missingNote,
   plannerLimitNote,
   noVolumeWords,
@@ -100,14 +102,17 @@ export function BoxUtilizationTab({ sailing, service, serviceClosed, onOpenShipm
 
       {capacity ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {box.volume ? <Meter kind="volume" meter={box.volume} capacity={capacity} breakEvenOfLoaded={breakEvenOfLoaded} /> : <NoMeter kind="volume" total={`${tableCbm(totals.volumeCbm)} cbm`} reason={noVolumeWords(box.containerType)} />}
-          {box.weight && <Meter kind="weight" meter={box.weight} capacity={capacity} breakEvenOfLoaded={breakEvenOfLoaded} />}
+          {box.volume ? <Meter kind="volume" meter={box.volume} capacity={capacity} breakEvenOfLoaded={breakEvenOfLoaded} pooled={pooledWords(box)} /> : <NoMeter kind="volume" total={`${tableCbm(totals.volumeCbm)} cbm`} reason={noVolumeWords(box.containerType)} />}
+          {box.weight && <Meter kind="weight" meter={box.weight} capacity={capacity} breakEvenOfLoaded={breakEvenOfLoaded} pooled={pooledWords(box)} />}
         </div>
       ) : (
         <p className={`${CARD} m-0 px-5 py-4 text-[13px] text-slate-700`} role="status">
           No capacity is known for a {box.containerType}: the totals are shown without a percentage.
         </p>
       )}
+
+      {box.perContainer && <ContainerMeters per={box.perContainer} />}
+      <RestsComing rests={box.restsComing} serviceId={service?.id ?? null} />
 
       <div className={KPI_GRID_CLASS}>
         <KpiTile label="Box is" value={fullWords(box)} tone={box.fullPct !== null && box.fullPct > 100 ? "red" : undefined} size="text" />

@@ -23,6 +23,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => clients);
 vi.mock("../repositories/loadingPlan.repository", () => ({ loadingPlanRepository: repository }));
+vi.mock("../services/plannerSettings.service", () => ({ plannerSettingsService: { get: vi.fn(async () => ({ settings: { bedding: true } })) } }));
 
 import type { PlanInput } from "../interfaces/interfaces";
 import { loadingPlanService } from "../services/loadingPlan.service";
@@ -57,6 +58,22 @@ beforeEach(() => {
   // The repository answers with the row it was given, as a database would.
   repository.createForCompany.mockImplementation(async (_company: string, data: Record<string, unknown>) => stored(data));
   repository.updateIfUnchanged.mockImplementation(async (_id: string, _company: string, _basedOn: Date, data: Record<string, unknown>) => stored({ ...data, updatedAt: new Date("2026-11-23T10:00:00.000Z") }));
+});
+
+describe("the plan of a box, for the warehouse (Council Outlay 19, W7)", () => {
+  it("is the one saved last of the box's sailings, with the company's settings; none asked for what is no id", async () => {
+    const [OLD, LAST] = [stored({ id: REVISION, updatedAt: new Date("2026-12-01T08:00:00Z") }), stored({ updatedAt: new Date("2026-12-02T08:00:00Z") })];
+    repository.listLatest.mockImplementation(async (_c: string, link: { id: string }) => ({ rows: link.id === SAILING ? [OLD] : [LAST], total: 1 }));
+    repository.getByIdForCompany.mockResolvedValue(LAST);
+    expect(await loadingPlanService.ofSailings(COMPANY, [SAILING, QUOTE, QUOTE, "x"])).toMatchObject({ plan: { id: PLAN }, settings: { bedding: true } });
+    expect(repository.listLatest.mock.calls.map((c) => [c[0], c[1]])).toEqual([[COMPANY, { kind: "sailing", id: SAILING }], [COMPANY, { kind: "sailing", id: QUOTE }]]);
+    expect(repository.getByIdForCompany).toHaveBeenCalledWith(PLAN, COMPANY);
+  });
+
+  it("is null while nobody made one", async () => {
+    repository.listLatest.mockResolvedValue({ rows: [], total: 0 });
+    expect(await loadingPlanService.ofSailings(COMPANY, [SAILING])).toBeNull();
+  });
 });
 
 describe("create", () => {

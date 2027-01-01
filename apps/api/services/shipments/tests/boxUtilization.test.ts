@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
-import { adrClassesOf, adrOf, boxFillOf, boxUtilization, dangerousAboard, declaredRows, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
+import { adrClassesOf, adrOf, boxFillOf, boxUtilization, containerFills, containersOver, dangerousAboard, declaredRows, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
 import { NOT_STACKABLE } from "../lib/cargoProjection";
 import { keptCargo } from "../lib/masterJobSync";
 
@@ -355,5 +355,54 @@ describe("a Short-shipped shipment and the box (owner's decision, 31 Dec 2026)",
 
   it("leaves the box empty when nothing else is on it", () => {
     expect(fill([typed("20", "50", { loadState: "short_shipped" })])).toMatchObject({ fullPct: 0, limitedBy: null, totals: { shipments: 0 }, shortShipped: 1 });
+  });
+});
+
+describe("cargo nothing may stand on, counted to the roof (Council Outlay 19, W8)", () => {
+  const flat = (more = {}) => shipment({ cargoDimensions: [line("10", "120", "100", "100", "100", { stackable: NOT_STACKABLE, ...more })] });
+  it("is a second figure beside the volume, and nothing else of the box changes", () => {
+    const [plain, tall] = [fill([flat({ stackable: "" })]), fill([flat()])];
+    expect(plain.volume).not.toHaveProperty("nonStackable");
+    // 10 × 1.2 m² × 2.698 m to the roof = 32.376 cbm, of 64.9.
+    expect(tall.volume).toMatchObject({ used: 12, pct: 18, state: "room", nonStackable: { cbm: 32.376, pct: 49 } });
+    expect({ ...tall.volume, nonStackable: undefined }).toEqual({ ...plain.volume, nonStackable: undefined });
+    expect(tall.fullPct).toBe(plain.fullPct);
+  });
+
+  it("is left out where the height is not known, for cargo not in the box, and for a type with no volume", () => {
+    expect(fill([flat({ heightCm: "" })]).volume).not.toHaveProperty("nonStackable");
+    expect(fill([{ ...flat(), cancelled: true }]).volume).not.toHaveProperty("nonStackable");
+    expect(fill([flat()], "40' FR").volume).toBeNull();
+  });
+});
+
+describe("each container's own meters (Council Outlay 19, W5)", () => {
+  const box = (list: BoxShipment[]) => boxUtilization("40' HC", capacityOf(2, containerCapacity("40' HC")!), list, { ...PLAN, containers: 2 });
+  const con = (containerNumber: string, shipmentIds: string[], parts: { shipmentId: string; weightKg: number; volumeCbm: number }[] = [], type = "40' HC") => ({ containerNumber, type, shipmentIds, parts });
+  const [a, b, c] = [typed("20", "30"), typed("10", "20"), typed("5", "10")];
+
+  it("says one is over while both together are within their limits", () => {
+    const u = box([a, b, c]);
+    expect(u.weight!.state).toBe("room");
+    const per = containerFills([con("MSKU1", [a.id, b.id]), con("MSKU2", [c.id])], u.rows, "40' HC", PLAN)!;
+    expect(per.containers).toMatchObject([{ containerNumber: "MSKU1", shipments: 2, partUnknown: [], volume: { used: 50, limit: 64.9 }, weight: { used: 30000, limit: 26200, state: "beyond" } }, { containerNumber: "MSKU2", shipments: 1, weight: { used: 5000, state: "room" } }]);
+    expect(per.notPlaced).toEqual([]);
+    expect(containersOver(per.containers)).toBe(1);
+  });
+
+  it("counts a shipment in both by its part in each, names it where no part is given, and who is in none", () => {
+    const u = box([a, b, c]);
+    const part = (weightKg: number, volumeCbm: number) => [{ shipmentId: a.id, weightKg, volumeCbm }];
+    const per = containerFills([con("1", [a.id], part(12000, 18)), con("2", [a.id, b.id], part(8000, 12), "")], u.rows, "40' HC", PLAN)!;
+    expect(per.containers.map((x) => [x.weight!.used, x.volume!.used, x.partUnknown])).toEqual([[12000, 18, []], [18000, 32, []]]);
+    expect(per.containers[1]!.containerType).toBe("40' HC");
+    expect(per.notPlaced).toEqual([c.jobNumber]);
+    expect(containerFills([con("1", [a.id]), con("2", [a.id])], u.rows, "40' HC", PLAN)!.containers.map((x) => [x.weight!.used, x.partUnknown])).toEqual([[0, [a.jobNumber]], [0, [a.jobNumber]]]);
+  });
+
+  it("is none for one container, or while the Master Job names nobody of the box", () => {
+    const u = box([a]);
+    expect(containerFills([con("1", [a.id])], u.rows, "40' HC", PLAN)).toBeNull();
+    expect(containerFills([con("1", []), con("2", ["somebody-else"])], u.rows, "40' HC", PLAN)).toBeNull();
   });
 });

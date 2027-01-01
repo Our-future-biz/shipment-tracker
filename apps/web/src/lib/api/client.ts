@@ -3860,6 +3860,9 @@ export namespace shipments {
             this.coLoadingSailingRemoved = this.coLoadingSailingRemoved.bind(this)
             this.coLoadingSailingUnlinkShipment = this.coLoadingSailingUnlinkShipment.bind(this)
             this.coLoadingSailingUtilization = this.coLoadingSailingUtilization.bind(this)
+            this.coLoadingSailingCancel = this.coLoadingSailingCancel.bind(this)
+            this.coLoadingCancelledSailings = this.coLoadingCancelledSailings.bind(this)
+            this.coLoadingSailingRest = this.coLoadingSailingRest.bind(this)
             this.coLoadingServiceClose = this.coLoadingServiceClose.bind(this)
             this.coLoadingServiceCreate = this.coLoadingServiceCreate.bind(this)
             this.coLoadingServiceUpdate = this.coLoadingServiceUpdate.bind(this)
@@ -5092,6 +5095,31 @@ export namespace shipments {
         }
 
         /**
+         * A manager cancels a sailing that will not sail, before it has left: its shipments go to another sailing of the service,
+         * or - `toSailingId` null - to the waiting list, with one reason.
+         */
+        public async coLoadingSailingCancel(id: string, params: { reason: string; toSailingId: string | null; copyFacts?: boolean }): Promise<interfaces.SailingCancelResult> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingCancelResult
+        }
+
+        /**
+         * The service's cancelled sailings, the last one first. For everyone; no money.
+         */
+        public async coLoadingCancelledSailings(id: string): Promise<{ data: interfaces.CancelledSailing[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/cancelled-sailings`)
+            return await resp.json() as { data: interfaces.CancelledSailing[] }
+        }
+
+        /**
+         * Where the rest of a shipment loaded in part went: "sailing" (with `toSailingId`), "other_way", "not_coming", or "" to take
+         * the word back. `seenAt`: when the page showed that it was said last, null for an open one.
+         */
+        public async coLoadingSailingRest(id: string, shipmentId: string, params: { decision: string; toSailingId?: string; note?: string; seenAt: string | null }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}/rest`, JSON.stringify(params))
+        }
+
+        /**
          * A manager closes a service: its tile is hidden from users, nothing new goes in until it is reopened.
          */
         public async coLoadingServiceClose(id: string): Promise<{
@@ -5288,7 +5316,7 @@ export namespace shipments {
         /**
          * A manager sets the steps of the sailings' checklist, for "import" or for "export" services.
          */
-        public async coLoadingSettingsChecklist(params: { direction: string; steps: string[]; expected?: string[] }): Promise<interfaces.CoLoadingSettings> {
+        public async coLoadingSettingsChecklist(params: { direction: string; steps: string[]; expected?: string[]; due?: interfaces.ChecklistDue[]; expectedDue?: interfaces.ChecklistDue[] }): Promise<interfaces.CoLoadingSettings> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/checklist`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
         }
@@ -9107,6 +9135,7 @@ export namespace warehouse {
             this.warehouseContainerDelete = this.warehouseContainerDelete.bind(this)
             this.warehouseContainerGet = this.warehouseContainerGet.bind(this)
             this.warehouseContainerList = this.warehouseContainerList.bind(this)
+            this.warehouseContainerLoadingPlan = this.warehouseContainerLoadingPlan.bind(this)
             this.warehouseContainerRemovePosition = this.warehouseContainerRemovePosition.bind(this)
             this.warehouseContainerReorder = this.warehouseContainerReorder.bind(this)
             this.warehouseContainerSetStuffed = this.warehouseContainerSetStuffed.bind(this)
@@ -9818,6 +9847,14 @@ export namespace warehouse {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/containers/${encodeURIComponent(id)}`)
             return await resp.json() as controllers.ContainerResponse
+        }
+
+        /**
+         * The loading plan of the container's box: the one saved last on the Co-Loading sailing its houses are booked on. For the floor too, to read only.
+         */
+        public async warehouseContainerLoadingPlan(id: string): Promise<interfaces.ContainerLoadingPlan> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/containers/${encodeURIComponent(id)}/loading-plan`)
+            return await resp.json() as interfaces.ContainerLoadingPlan
         }
 
         public async warehouseContainerList(): Promise<controllers.ContainerListResponse> {
@@ -20702,7 +20739,7 @@ export namespace interfaces {
          */
         removedByName: string
         /**
-         * "removed" by hand, "moved" to another sailing, "shipment_deleted" when the shipment itself was deleted, "" when not recorded.
+         * "removed" by hand, "moved" to another sailing, "cancelled" when the sailing was cancelled, "shipment_deleted" when the shipment itself was deleted, "" when not recorded.
          */
         reason: string
         /**
@@ -20742,6 +20779,68 @@ export namespace interfaces {
          * Handling agents' bookings that wait for us and are counted in the percentages, not among the shipments; left out when none.
          */
         waiting?: number
+        /**
+         * Containers over a limit of their own, while the sailing's together may be within theirs; left out when none.
+         */
+        containersOver?: number
+    }
+
+    /** One container of a sailing with several, once the Master Job names who is in which. */
+    export interface ContainerFill {
+        /** As the Master Job has it; "" while it has no number yet. */
+        containerNumber: string
+        containerType: string
+        volume: BoxMeter | null
+        weight: BoxMeter | null
+        shipments: number
+        /** The job numbers in it and in another container too, whose part in this one nobody gave: not in its meters. */
+        partUnknown: string[]
+    }
+
+    /** The rest of a shipment loaded in part: a note beside the box, nothing is counted by it. */
+    export interface RestOfShipment {
+        colli: number
+        /** Null while it is open. */
+        decision: "sailing" | "other_way" | "not_coming" | null
+        sailing?: { id: string; name: string }
+        /** It was to go on a sailing that is not there any more: open again. */
+        sailingGone?: true
+        note: string
+        byName: string
+        /** ISO; null while it is open. */
+        at: string | null
+    }
+
+    /** The rest of a shipment that sails on another sailing, said to come on this one. */
+    export interface RestComing {
+        shipmentId: string
+        jobNumber: string
+        colli: number
+        fromSailingId: string
+        from: string
+    }
+
+    /** A sailing that was cancelled, for its service's page and the board. */
+    export interface CancelledSailing {
+        id: string
+        serviceId: string
+        /** "WEEK 51". */
+        name: string
+        cutoffDate: string | null
+        departureDate: string | null
+        cancelledAt: string
+        byName: string
+        reason: string
+        /** How many customers are still to tell, and how much is to be put right by hand on it; each left out when it could not be counted. */
+        notTold?: number
+        toPutRight?: number
+    }
+
+    /** What came of cancelling a sailing. */
+    export interface SailingCancelResult {
+        moved: number
+        waiting: number
+        notes: string[]
     }
 
     /**
@@ -20775,6 +20874,10 @@ export namespace interfaces {
          * The part of used that handling agents' waiting bookings take; left out when none.
          */
         waiting?: number
+        /**
+         * With cargo nothing may stand on: the volume used with that cargo counted to the roof, and its share of the limit. A figure to read only.
+         */
+        nonStackable?: { cbm: number; pct: number }
     }
 
     /** A handling agent's booking waiting in a box, as our people see it: no money. */
@@ -21307,6 +21410,11 @@ export namespace interfaces {
         loadNote?: string
 
         /**
+         * Loaded in part: the colli that stayed behind, and where they went. Left out for any other.
+         */
+        rest?: RestOfShipment
+
+        /**
          * On the sailing's own read: its cargo is to go in the box and is not in the hub yet.
          */
         notInHub?: boolean
@@ -21447,6 +21555,8 @@ export namespace interfaces {
         capacity: {
             containerType: string
             insideCbm: number | null
+            /** The inside height, in cm; null where the type has none. */
+            insideHeightCm?: number | null
             planningCbm: number | null
             standardKg: number
             heavyTestedKg: number | null
@@ -21502,6 +21612,13 @@ export namespace interfaces {
          * Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none.
          */
         waiting?: BoxWaitingBooking[]
+        /**
+         * On the sailing's own utilization read only: each container's own meters, where the Master Job names which shipment is in
+         * which, and the job numbers it names in none. Left out otherwise: the meters above are of all together.
+         */
+        perContainer?: { containers: ContainerFill[]; notPlaced: string[] }
+        /** The same read: rests of shipments on other sailings said to come on this one. In no figure. */
+        restsComing?: RestComing[]
         /**
          * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
          * answer (Owl Council 2, T14).
@@ -22424,6 +22541,8 @@ export namespace interfaces {
          * while their stage still says Open or Closed for cargo: counted, not listed. Left out by an older API.
          */
         slippedBefore?: { serviceId: string; sailings: number }[]
+        /** Cancelled sailings with customers still to tell, or something to put right by hand; left out when none. */
+        cancelledToTell?: CancelledSailing[]
     }
 
     /**
@@ -22704,7 +22823,17 @@ export namespace interfaces {
         /**
          * On the board and its own page: the steps of its checklist ticked, of all; left out when not read.
          */
-        checklist?: { done: number; of: number }
+        checklist?: { done: number; of: number; /** The steps not ticked whose due day has passed. */ overdue?: string[] }
+
+        /**
+         * Of shipments loaded in part: how many colli stayed behind with nobody having said where they went; left out when none.
+         */
+        restOpen?: number
+
+        /**
+         * The sailing was cancelled: it is off the board, the schedule and the quotes, and nothing of it is changed any more.
+         */
+        cancellation?: { at: string; byName: string; reason: string }
 
         /**
          * On the sailing's own page and its service's list of sailings: its service's direction, import | export. The board keeps an Arrived box on the
@@ -22911,6 +23040,9 @@ export namespace interfaces {
          */
         checklistImport: string[]
         checklistExport: string[]
+        /** When those steps are due: a line for each step that has a day. Left out by an API from before it. */
+        checklistImportDue?: ChecklistDue[]
+        checklistExportDue?: ChecklistDue[]
 
         /**
          * The day the waiting lists count from, YYYY-MM-DD: a shipment made before it waits for no box, unless it was taken
@@ -22919,6 +23051,14 @@ export namespace interfaces {
         waitingFrom: string | null
         /** How many days a clear sanctions screening counts for in Co-Loading. Left out by an API from before it: 365. */
         screeningValidDays?: number
+    }
+
+    /** When a step of the checklist is due: so many days (0 to 60) "before" or "after" the sailing's "cutoff", "departure" or "eta". */
+    export interface ChecklistDue {
+        step: string
+        days: number
+        side: string
+        from: string
     }
 
     /**
@@ -22935,6 +23075,10 @@ export namespace interfaces {
          * Ticked on this sailing, but no longer a step of the company's list: shown until it is unticked.
          */
         offList?: true
+        /** When it is due in words, and the day itself; the day null while the sailing's own day is not known. */
+        due?: { words: string; day: string | null }
+        /** Not ticked, and its day has passed. */
+        overdue?: true
     }
 
     /**
@@ -22943,7 +23087,7 @@ export namespace interfaces {
     export interface SailingHistoryEntry {
         at: string
         by: string
-        kind: "created" | "changed" | "stage" | "note" | "check" | "linked" | "removed" | "moved"
+        kind: "created" | "changed" | "stage" | "note" | "check" | "linked" | "removed" | "moved" | "cancelled" | "rest"
         text: string
     }
 
@@ -23015,6 +23159,8 @@ export namespace interfaces {
         movedTo?: string
         reason?: string
         movedAt?: string
+        /** For a rolled one: the sailing was cancelled and it went to the waiting list; `movedTo` is then the sailing it is on since, "" while it waits. */
+        sailingCancelled?: true
         /**
          * For changed dates: what moved since the customer was told, the day told and the day now; `toldWhat`, what was told, once it was.
          */
@@ -29732,6 +29878,24 @@ export namespace interfaces {
          * the job did not answer - the plan then opens without the mark. Left out of a save's answer.
          */
         jobCargo?: PlanJobCargo | null
+    }
+
+    /** The loading plan of a Co-Loading sailing's box, as the warehouse that stuffs it reads it: the one saved last. */
+    export interface SailingBoxPlan {
+        plan: LoadingPlanItem
+        /** What the company works its plans out with. */
+        settings: PlannerSettings
+    }
+
+    /** The loading plan of a container's box: the one saved last on the Co-Loading sailing its houses are booked on. */
+    export interface ContainerLoadingPlan {
+        containerId: string
+        number: string
+        equipment: string
+        /** Any of its houses is booked on a sailing. */
+        onSailing: boolean
+        /** Null while nobody made a plan of the sailing's box. */
+        box: SailingBoxPlan | null
     }
 
     /**

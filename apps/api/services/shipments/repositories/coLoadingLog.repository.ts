@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
-import { sailingsNowOf, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
+import { MOVED_ON, movedOn, sailingsNowOf, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingCheckTable as checks, type CoLoadingSailingCheckRecord } from "../schemas/coLoadingSailingCheck.schema";
@@ -166,10 +166,10 @@ export const coLoadingLogRepository = {
 
   /** These links, each moved shipment's with the sailing it is on now (lib/coLoadingNotices sailingsNowOf): it may have been moved on again. */
   async withSailingNow<L extends { shipmentId: string; removedReason: string }>(rows: L[], companyId: string): Promise<(L & { onNow?: SailingNow })[]> {
-    const moved = [...new Set(rows.filter((l) => l.removedReason === "moved").map((l) => l.shipmentId))];
+    const moved = [...new Set(rows.filter((l) => movedOn(l.removedReason)).map((l) => l.shipmentId))];
     const now = sailingsNowOf(await this.standingLinks(moved, companyId));
     return rows.map((l) => {
-      const onNow = l.removedReason === "moved" ? now.get(l.shipmentId) : undefined;
+      const onNow = movedOn(l.removedReason) ? now.get(l.shipmentId) : undefined;
       return onNow ? { ...l, onNow } : l;
     });
   },
@@ -194,7 +194,7 @@ export const coLoadingLogRepository = {
           eq(links.companyId, companyId),
           eq(sailings.companyId, companyId),
           inArray(links.shipmentId, shipmentIds),
-          or(and(isNull(links.deletedAt), isNull(sailings.deletedAt)), and(isNotNull(links.deletedAt), eq(links.removedReason, "moved"))),
+          or(and(isNull(links.deletedAt), isNull(sailings.deletedAt)), and(isNotNull(links.deletedAt), inArray(links.removedReason, [...MOVED_ON]))),
         ),
       );
   },

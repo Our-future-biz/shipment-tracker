@@ -1,5 +1,5 @@
 import log from "encore.dev/log";
-import { shipments } from "~encore/clients";
+import { loadingPlanner, shipments } from "~encore/clients";
 import { jobFreeTime } from "./jobFreeTime";
 import { APIError } from "encore.dev/api";
 import { sql } from "drizzle-orm";
@@ -21,6 +21,7 @@ import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/s
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
 import type { WarehouseExceptionRecord } from "../schemas/warehouseException.schema";
 import type {
+  ContainerLoadingPlan,
   ContainerStampKind,
   ContainerTallyInput,
   MasterJobContainer,
@@ -624,6 +625,29 @@ class ContainerService {
     const c = await containerRepository.findById(id, companyId);
     if (!c) throw APIError.notFound("Container not found");
     return (await this.items([c], companyId, new Date(), { goneOutMasterJobs: true }))[0]!;
+  }
+
+  /**
+   * The loading plan of the box: the one saved last on the Co-Loading sailing its houses are booked on (Council Outlay 19, W7).
+   * Read only, for the floor too. When the sailing or the planner cannot be read, that is said, not taken for "no plan".
+   */
+  async loadingPlan(id: string, companyId: string): Promise<ContainerLoadingPlan> {
+    const c = isUuid(id) ? await containerRepository.findById(id, companyId) : null;
+    if (!c) throw APIError.notFound("Container not found");
+    const links = await containerPositionRepository.listForContainers([c.id], companyId);
+    const movements = await gateMovementRepository.findByIdsAny(links.map((l) => l.movementId), companyId);
+    const shipmentIds = movements.filter((m) => !m.deletedAt).map((m) => m.shipmentId).filter((x): x is string => !!x);
+    const sailings = await sailingsFor(shipmentIds);
+    if (!sailings) throw APIError.unavailable("The sailing of this container could not be read just now. Try again in a moment.");
+    const sailingIds = [...new Set([...sailings.values()].map((s) => s.sailingId))];
+    const about = { containerId: c.id, number: c.number, equipment: c.equipment, onSailing: sailingIds.length > 0 };
+    if (sailingIds.length === 0) return { ...about, box: null };
+    try {
+      return { ...about, box: (await loadingPlanner._internalSailingBoxPlan({ sailingIds: sailingIds.slice(0, 50) })).box };
+    } catch (err) {
+      log.warn(err, "the loading plan of a container could not be read from the Loading Planner", { containerId: c.id });
+      throw APIError.unavailable("The loading plan could not be read just now. Try again in a moment.");
+    }
   }
 
   private async lockContainer(tx: Tx, id: string, companyId: string) {

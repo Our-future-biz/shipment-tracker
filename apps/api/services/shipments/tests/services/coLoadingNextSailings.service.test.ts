@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // database and the services: which service is asked for, how many sailings come, and what each holds.
 const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn(), minEarnings: vi.fn() }));
+vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobIds: vi.fn(async () => []) } }));
+vi.mock("../../services/containerParts", () => ({ containerPartsOf: vi.fn(async () => []) }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 // How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
@@ -19,7 +21,7 @@ vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommen
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { cancelledOf: async () => [], restsSaidFor: async () => [], getKept: (...of: unknown[]) => (repo as Record<string, (...a: unknown[]) => unknown>).get!(...of), ...repo } }));
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: { openOf: vi.fn(async () => new Map()), add: vi.fn(async () => undefined) } }));
 vi.mock("../../repositories/coLoadingFillerCall.repository", () => ({ coLoadingFillerCallRepository: { latestOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
@@ -30,6 +32,9 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 // Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
 vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
 
+import { checklistsOf } from "../../services/coLoadingToday";
+import { containerPartsOf } from "../../services/containerParts";
+import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
@@ -104,6 +109,20 @@ describe("nextOfService", () => {
     // With the service's direction, which the marks of an Arrived sailing follow.
     expect(listed.map((s) => s.direction)).toEqual(["import", "import", "import"]);
     expect(repo.masterJobArrivals).toHaveBeenCalledWith(["mj-1", "mj-2"], COMPANY);
+  });
+
+  it("gives the service's list what is overdue and how many containers are over a limit of their own, as the board has them (Council Outlay 19, K13, W5)", async () => {
+    repo.listByService.mockResolvedValue([{ ...sailing(1), masterJobId: "mj-1", containerCount: 2 }, sailing(2)]);
+    services.get.mockResolvedValue({ ...open, direction: "export", transitDays: null, hubDays: null });
+    const heavy = { dangerous: "", outOfGauge: "", temperatureControlled: "", id: "s-1", jobNumber: "CZ1", status: "", customer: "Alfa", cargoDimensions: [], totalWeightTons: "30", totalVolumeCbm: "10", pcs: "1", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Export", loadState: "booked" };
+    repo.boxShipmentsOf.mockResolvedValue(new Map([["sailing-1", [heavy]]]));
+    const line = { masterJobId: "mj-1", sealNumber: "", type: "40' HC" };
+    vi.mocked(masterJobContainerRepository.listByMasterJobIds).mockResolvedValue([{ ...line, containerNumber: "MSKU1", shipmentIds: ["s-1"] }, { ...line, containerNumber: "MSKU2", shipmentIds: [] }] as never);
+    vi.mocked(containerPartsOf).mockResolvedValue([]);
+    vi.mocked(checklistsOf).mockResolvedValue(new Map([["sailing-1", { done: 0, of: 2, overdue: ["VGM sent"] }]]));
+    const { data } = await service.list(SERVICE, COMPANY);
+    expect(data.map((s) => [s.fill?.containersOver, s.checklist?.overdue])).toEqual([[1, ["VGM sent"]], [undefined, undefined]]);
+    expect(masterJobContainerRepository.listByMasterJobIds).toHaveBeenCalledWith(["mj-1"], COMPANY);
   });
 
   it("gives none, and says the service is not open, for a closed service or one the company does not have", async () => {

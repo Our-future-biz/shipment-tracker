@@ -1,4 +1,5 @@
 import type { MaxLen } from "encore.dev/validate";
+import type { SailingBoxPlan } from "../../loadingPlanner/interfaces/interfaces";
 // ---------- Containers ----------
 
 export interface WarehouseContainerFields {
@@ -638,4 +639,16 @@ export interface MasterJobContainer {
   number: string;
   /** ISO; null while the container has not gone out. */
   gateOutAt: string | null;
+}
+
+/** The loading plan of a container's box (Council Outlay 19, W7): the one saved last on the Co-Loading sailing its houses are booked on. */
+export interface ContainerLoadingPlan {
+  containerId: string;
+  number: string;
+  /** "40' HC". */
+  equipment: string;
+  /** Any of its houses is booked on a sailing; without one there is no plan to look for. */
+  onSailing: boolean;
+  /** Null while nobody made a plan of the sailing's box. */
+  box: SailingBoxPlan | null;
 }

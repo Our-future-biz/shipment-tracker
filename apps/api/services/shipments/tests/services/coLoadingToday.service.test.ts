@@ -44,7 +44,7 @@ describe("what is not in the hub, box by box", () => {
 it("counts each sailing's checklist by its direction's list; a failed read leaves the count out", async () => {
   settings.get.mockResolvedValue({ checklistExport: ["VGM sent"], checklistImport: null });
   logs.ticksOf.mockResolvedValue([{ sailingId: "x", step: "VGM sent", doneByName: "Jana", doneAt: new Date() }]);
-  expect([...(await checklistsOf([{ id: "x", direction: "export" }, { id: "i", direction: "import" }], "c"))!]).toEqual([["x", { done: 1, of: 1 }], ["i", { done: 0, of: 6 }]]);
+  expect([...(await checklistsOf([{ id: "x", direction: "export", stage: "open", cutoffDate: null, departureDate: null }, { id: "i", direction: "import", stage: "open", cutoffDate: null, departureDate: null }], "c"))!]).toEqual([["x", { done: 1, of: 1 }], ["i", { done: 0, of: 6 }]]);
   logs.ticksOf.mockRejectedValue(new Error("down"));
   queue.waitingByService.mockRejectedValue(new Error("down"));
   expect([await checklistsOf([], "c"), await agentWaitingOf("c")]).toEqual([null, null]);

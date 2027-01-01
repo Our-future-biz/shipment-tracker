@@ -3,7 +3,7 @@ import { redMarks } from "../../../../../api/services/shipments/lib/coLoadingTod
 import type { interfaces } from "@/lib/api/client";
 import { toLookAtHref, toLookAtWords } from "@/lib/sailingsToLookAt";
 import { sailingAttention, waterAttention } from "./attention";
-import { boardDirectionOf, boardRows, boardShowOf, coordinatedBy, scopedBoard, todayCounts, waitingOnce, weekOf, type BoardShow } from "./today";
+import { boardDirectionOf, boardRows, boardShowOf, cancelledShown, cancelledToDo, coordinatedBy, scopedBoard, todayCounts, waitingOnce, weekOf, type BoardShow } from "./today";
 
 // The morning view (Council Outlay 19, step 3). A Monday.
 const TODAY = "2027-01-04";
@@ -101,5 +101,16 @@ describe("the bell about a box (K5)", () => {
             red += marks.length;
           }
     expect(red).toBeGreaterThan(50);
+  });
+});
+
+describe("cancelled sailings on the board (Council Outlay 19, K14)", () => {
+  const gone = (id: string, serviceId: string, more = {}) => ({ id, serviceId, name: id, departureDate: null, cancelledAt: "2027-01-03T08:00:00Z", byName: "Eva", reason: "Blank", notTold: 2, ...more }) as unknown as interfaces.CancelledSailing;
+  const withGone = { ...board, cancelledToTell: [gone("a", "imp"), gone("b", "exp", { notTold: 0, toPutRight: 1 })] };
+  it("are shown with everything, under what needs a look, and those with customers to tell under that count", () => {
+    expect([null, "look", "told", "red"].map((show) => cancelledShown(withGone, show as BoardShow | null).map((s) => s.id))).toEqual([["a", "b"], ["a", "b"], ["a"], []]);
+    expect(todayCounts(withGone, TODAY).find((c) => c.key === "told")!.n).toBe(5);
+    expect(scopedBoard(withGone, { direction: "export", mineOf: null } as never).cancelledToTell!.map((s) => s.id)).toEqual(["b"]);
+    expect(withGone.cancelledToTell.map(cancelledToDo)).toEqual(["2 customers to tell", "1 to put right by hand"]);
   });
 });

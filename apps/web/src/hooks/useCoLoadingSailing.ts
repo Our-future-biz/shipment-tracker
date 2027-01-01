@@ -357,6 +357,28 @@ export function useSailingRemoved(id: string) {
 }
 
 /**
+ * A manager cancels the sailing (Council Outlay 19, K14): its shipments go to another one or to the waiting list. Whatever the
+ * answer, all of Co-Loading and the shipments are read again: refused half way, some have left it already.
+ */
+export function useSailingCancel(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { reason: string; toSailingId: string | null; copyFacts?: boolean }) => api.shipments.coLoadingSailingCancel(id, input),
+    onSettled: () => afterShipmentSailingWrite(qc),
+  });
+}
+
+/** Where the rest of a shipment loaded in part went (W4). Refused when somebody said it meanwhile: the box is read again either way. */
+export function useSailingRest(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ shipmentId, ...said }: { shipmentId: string; decision: string; toSailingId?: string; note?: string; seenAt: string | null }) => api.shipments.coLoadingSailingRest(id, shipmentId, said),
+    // The sailing it goes on says so too, so every sailing is read again.
+    onSettled: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+  });
+}
+
+/**
  * Linking shipments to a sailing (its box) and taking them off. The shipments lists are read again
  * after either: the sailing's Linked shipments and what Link shipments offers are both lists of them.
  */

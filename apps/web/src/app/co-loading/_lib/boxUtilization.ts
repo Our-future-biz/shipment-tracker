@@ -78,6 +78,35 @@ export const waitingWords = (n: number): string => `${n} agent ${n === 1 ? "book
 /** The part of a meter that is not accepted yet: "of it 5.5 cbm in agent bookings waiting"; "" when none. */
 export const waitingPartWords = (kind: MeterKind, meter: BoxMeter): string => (meter.waiting ? `of it ${amount(kind, meter.waiting)} in agent bookings waiting` : "");
 
+/** The volume with cargo nothing may stand on counted to the roof (Council Outlay 19, W8): "81% with non-stackable cargo"; "" without such cargo. A figure to read only. */
+export const nonStackableWords = (meter: BoxMeter): string => (meter.nonStackable ? `${meter.nonStackable.pct}% with non-stackable cargo` : "");
+
+/** What a sailing's meters are of when it has several containers (W5): "pooled over 2 containers" until the Master Job says who is in which; "" for one. */
+export function pooledWords(box: Pick<BoxUtilization, "capacity" | "perContainer">): string {
+  const n = box.capacity?.containers ?? 1;
+  return n > 1 ? (box.perContainer ? `all ${n} containers together` : `pooled over ${n} containers`) : "";
+}
+
+/** Whether a container is over a limit of its own. */
+export const isContainerOver = (c: Pick<interfaces.ContainerFill, "volume" | "weight">): boolean => [c.volume, c.weight].some((m) => m?.state === "over" || m?.state === "beyond");
+
+/** A container's meter in a few words: "room for 12.5 cbm", "over by 1.2 cbm". */
+export function containerMeterWords(kind: MeterKind, meter: BoxMeter): string {
+  if (meter.state === "over" || meter.state === "beyond") return `over by ${overBy(kind, -meter.free)}${meter.state === "beyond" ? ", more than it takes" : ""}`;
+  return meter.free > 0 ? `room for ${amount(kind, meter.free)}` : "full";
+}
+
+/** What the containers' own meters do not say: who the Master Job names in none, and whose part in each is not given. "" when nothing. */
+export function notInContainersWords(per: NonNullable<BoxUtilization["perContainer"]>): string {
+  const parts = [...new Set(per.containers.flatMap((c) => c.partUnknown))].sort();
+  return [
+    per.notPlaced.length > 0 && `In no container on the Master Job yet: ${per.notPlaced.join(", ")}.`,
+    parts.length > 0 && `In several containers with no part given for each, so not in their figures: ${parts.join(", ")}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** A meter's state in words: how much room is left, or by how much it is over. */
 export function meterWords(kind: MeterKind, meter: BoxMeter, capacity: NonNullable<BoxUtilization["capacity"]>): string {
   const over = overBy(kind, Math.abs(meter.free));
@@ -247,6 +276,7 @@ export function fillOfBox(box: BoxUtilization): BoxFill {
     shipments: box.totals.shipments,
     missing: box.rows.filter((r) => isAboard(r) && (r.weightMissing || r.volumeMissing)).length,
     ...(box.waiting ? { waiting: box.waiting.length } : {}),
+    ...(box.perContainer?.containers.some(isContainerOver) ? { containersOver: box.perContainer.containers.filter(isContainerOver).length } : {}),
   };
 }
 
@@ -261,6 +291,7 @@ export function fillWords(fill: BoxFill): string {
     meters ? meters.charAt(0).toUpperCase() + meters.slice(1) : "No capacity known for this container type",
     `${fill.shipments} ${fill.shipments === 1 ? "shipment" : "shipments"}`,
     !!fill.waiting && `${waitingWords(fill.waiting)}, counted in`,
+    !!fill.containersOver && `${fill.containersOver === 1 ? "1 container" : `${fill.containersOver} containers`} over a limit of ${fill.containersOver === 1 ? "its" : "their"} own`,
     fill.missing > 0 && `${fill.missing} without a figure`,
   ];
   return parts.filter(Boolean).join(" · ");
@@ -410,6 +441,7 @@ export const removedCountWords = (listed: number): string => (listed >= REMOVED_
 /** Why a shipment was taken off a sailing, in words. */
 export function removedReasonWords(r: { reason: string; note?: string; movedTo?: string }): string {
   if (r.reason === "moved") return `Moved to ${r.movedTo || "another sailing"}${r.note ? `: ${r.note}` : ""}`;
+  if (r.reason === "cancelled") return `To the waiting list: the sailing was cancelled${r.note ? `: ${r.note}` : ""}`;
   // Taken off a sailing no longer Open: the reason typed then (Owl Council 2, C11).
   return r.reason === "shipment_deleted" ? "The shipment was deleted" : r.reason === "removed" ? `Removed by hand${r.note ? `: ${r.note}` : ""}` : "Not recorded";
 }

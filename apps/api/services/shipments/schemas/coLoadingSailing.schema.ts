@@ -57,6 +57,12 @@ export const coLoadingSailingTable = pgTable(
     agentBox: jsonb("agent_box").$type<AgentBoxDetails>(),
     agentBoxByName: text("agent_box_by_name").notNull().default(""),
     agentBoxAt: timestamp("agent_box_at", { withTimezone: true }),
+    // The sailing will not sail (Council Outlay 19, K14): who said so, when and why. deleted_at is set with it, so every list,
+    // the schedule, the quotes and the agent's portal leave it out as a removed one; its own page and the service's list of
+    // cancelled sailings read it by this (coLoadingSailingLists getKept, cancelledOf). Null for a live and for a removed one.
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledByName: text("cancelled_by_name").notNull().default(""),
+    cancelReason: text("cancel_reason").notNull().default(""),
     createdById: uuid("created_by_id"),
     createdByName: text("created_by_name").notNull().default(""),
   },
@@ -68,6 +74,9 @@ export const coLoadingSailingTable = pgTable(
     // month (Council Outlay 19, T1). Without these each read every sailing the company ever had.
     index("co_loading_sailing_stage_idx").on(table.companyId, table.serviceId, table.stage).where(sql`deleted_at IS NULL`),
     index("co_loading_sailing_departure_idx").on(table.companyId, table.departureDate).where(sql`deleted_at IS NULL`),
+    index("co_loading_sailing_cancelled_idx").on(table.companyId, table.serviceId, table.cancelledAt).where(sql`cancelled_at IS NOT NULL`),
+    // A cancelled sailing is off every list: never cancelled and live at once.
+    check("co_loading_sailing_cancelled_check", sql`${table.cancelledAt} IS NULL OR ${table.deletedAt} IS NOT NULL`),
     check("co_loading_sailing_stage_check", sql`${table.stage} IN ('open', 'closed', 'departed', 'arrived', 'devanned')`),
     uniqueIndex("co_loading_sailing_one_master_job").on(table.companyId, table.masterJobId).where(sql`master_job_id IS NOT NULL AND deleted_at IS NULL`),
   ],

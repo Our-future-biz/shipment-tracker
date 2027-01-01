@@ -40,7 +40,7 @@ export const dayWords = (day: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(day
 export const listWords = (items: readonly string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 /** Who a line in a shipment's chat tags: its Person in Charge and its Sales Person, never the one who writes it. */
-function toTag(shipment: { personInCharge: string; salesPerson: string }, users: readonly CompanyUser[], authorId: string): CompanyUser[] {
+export function toTag(shipment: { personInCharge: string; salesPerson: string }, users: readonly CompanyUser[], authorId: string): CompanyUser[] {
   const tagged: CompanyUser[] = [];
   for (const field of [shipment.personInCharge, shipment.salesPerson]) {
     const user = userByEmail(personOf(field), [...users]);

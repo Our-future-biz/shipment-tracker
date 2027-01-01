@@ -13,12 +13,14 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { notOneNumber, planningPctProblem, screeningDaysProblem, waitingFromProblem } from "../_lib/figures";
 import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
 import type { ChecklistDirection } from "../_lib/sailingLog";
-import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
+import { dueAfterTyping, dueProblem, dueToSend } from "../_lib/checklistDue";
+import { afterPartSave, checklistProblem, checklistSteps, DUE_OF, partNowWords, partOf, partUnsaved, plannedCbm, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { ChangeHistory } from "./ChangeHistory";
+import { ChecklistDueFields } from "./ChecklistDueFields";
 
 /** The dialog while its settings are read: empty, never the ones read last time as if they were the stored ones. */
-const NOT_READ: SettingsForm = { pct: null, from: "", days: null, import: "", export: "" };
+const NOT_READ: SettingsForm = { pct: null, from: "", days: null, import: "", export: "", importDue: [], exportDue: [] };
 /** What the share means on three common boxes: their inside volumes in cbm. */
 const EXAMPLES: [string, number][] = [
   ["20' DC", 33.1],
@@ -107,7 +109,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     const { data } = await refetch();
     if (!data) return;
     const now = settingsForm(data);
-    setChanged(rebase(edited, now).changed);
+    setChanged([...new Set(rebase(edited, now).changed.map(partOf))]);
     setEdited((e) => rebase(e, now).edited);
   };
   const saveFrom = async () => {
@@ -132,10 +134,12 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
   };
   const saveList = async (direction: ChecklistDirection) => {
     const steps = checklistSteps(form[direction]);
-    const problem = checklistProblem(steps);
+    const due = form[DUE_OF[direction]];
+    const problem = checklistProblem(steps) ?? dueProblem(steps, due);
     if (problem) return void message.error(problem);
+    const shownSteps = shown[direction] ? shown[direction].split("\n") : [];
     try {
-      took(direction, await saveChecklist.mutateAsync({ direction, steps, expected: shown[direction] ? shown[direction].split("\n") : [] }));
+      took(direction, await saveChecklist.mutateAsync({ direction, steps, expected: shownSteps, due: dueToSend(steps, due), expectedDue: dueToSend(shownSteps, shown[DUE_OF[direction]]) }));
       message.success(`Checklist for ${direction} sailings saved`);
     } catch (err) {
       await failed(err);
@@ -284,25 +288,26 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
         <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
           <span className={LABEL_TEXT}>Sailing checklist</span>
           <span className={HINT}>
-            The steps ticked on every sailing&apos;s &quot;Checklist and history&quot; tab, one per line, at most 15. A step taken off the list stays on the sailings where it is already ticked.
+            The steps ticked on every sailing&apos;s &quot;Checklist and history&quot; tab, one per line, at most 15. A step taken off the list stays on the sailings where it is already ticked. Under each list, when a step is due: not ticked by then, it is marked on the sailing and the board.
           </span>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {(["import", "export"] as const).map((direction) => (
-              <label key={direction} className="flex flex-col gap-1.5">
+              <div key={direction} className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-slate-700">{direction === "import" ? "Import services" : "Export services"}</span>
                 <Input.TextArea
                   aria-label={`Checklist steps for ${direction} sailings, one per line`}
                   rows={7}
                   disabled={!canEdit || reading}
                   value={form[direction]}
-                  onChange={(e) => set({ [direction]: e.target.value })}
+                  onChange={(e) => set({ [direction]: e.target.value, [DUE_OF[direction]]: dueAfterTyping(checklistSteps(form[direction]), checklistSteps(e.target.value), form[DUE_OF[direction]]) })}
                 />
+                <ChecklistDueFields direction={direction} steps={checklistSteps(form[direction])} due={form[DUE_OF[direction]]} disabled={!canEdit || reading} onChange={(due) => set({ [DUE_OF[direction]]: due })} />
                 {canEdit && (
                   <Button className="self-start" size="small" loading={saveChecklist.isPending && saveChecklist.variables?.direction === direction} disabled={saveChecklist.isPending || !partUnsaved(edited, direction)} onClick={() => void saveList(direction)}>
                     Save {direction} checklist
                   </Button>
                 )}
-              </label>
+              </div>
             ))}
           </div>
         </div>

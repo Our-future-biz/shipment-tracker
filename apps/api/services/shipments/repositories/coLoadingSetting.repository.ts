@@ -2,6 +2,8 @@ import { eq, sql } from "drizzle-orm";
 import { SCREENING_VALID_DAYS } from "../../../lib/screening";
 import { db } from "../db/db";
 import { changesBetween, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
+import type { ChecklistDue } from "../interfaces/interfaces";
+import { dueAsText, dueFor } from "../lib/coLoadingChecklistDue";
 import { checklistFor } from "../lib/coLoadingLog";
 import { ChangedMeanwhile, stepsDiffer } from "../lib/coLoadingMeanwhile";
 import { DEFAULT_PLANNING_VOLUME_PCT } from "../lib/coLoadingSettings";
@@ -14,7 +16,7 @@ import { coLoadingSettingTable as t, type CoLoadingSettingRecord } from "../sche
  * dialog showed, ChangedMeanwhile is thrown and nothing is written - no row either. Only that part is judged.
  * What changed (`changed`) is kept with it, by whom.
  */
-const writePart = (companyId: string, by: ChangedBy, planningVolumePct: number, set: Partial<CoLoadingSettingRecord>, differs: (now: CoLoadingSettingRecord) => boolean, changed: (now: CoLoadingSettingRecord) => KeptChange[]): Promise<CoLoadingSettingRecord> =>
+const writePart = (companyId: string, by: ChangedBy, planningVolumePct: number, set: Partial<CoLoadingSettingRecord> | ((now: CoLoadingSettingRecord) => Partial<CoLoadingSettingRecord>), differs: (now: CoLoadingSettingRecord) => boolean, changed: (now: CoLoadingSettingRecord) => KeptChange[]): Promise<CoLoadingSettingRecord> =>
   db.transaction(async (tx) => {
     await tx.insert(t).values({ companyId, planningVolumePct, updatedById: by.id }).onConflictDoNothing();
     const [now] = await tx.select().from(t).where(eq(t.companyId, companyId)).for("update");
@@ -22,7 +24,7 @@ const writePart = (companyId: string, by: ChangedBy, planningVolumePct: number, 
     await coLoadingChangeRepository.record(tx, companyId, null, changed(now!), by);
     const [row] = await tx
       .update(t)
-      .set({ ...set, updatedById: by.id, updatedAt: sql`now()` })
+      .set({ ...(typeof set === "function" ? set(now!) : set), updatedById: by.id, updatedAt: sql`now()` })
       .where(eq(t.companyId, companyId))
       .returning();
     return row!;
@@ -43,13 +45,17 @@ export const coLoadingSettingRepository = {
   /**
    * Writes the company's checklist for import or for export sailings (Council Outlay 14, C5). A
    * company with no settings row yet gets one, with the planning share it was planning with.
-   * `expected`: the steps the dialog showed (writePart).
+   * `expected`: the steps the dialog showed (writePart); `due`: when they are due (Council Outlay 19, K13), and as it showed them.
    */
-  async saveChecklist(companyId: string, direction: "import" | "export", steps: string[], by: ChangedBy, planningVolumePct: number, expected?: string[]): Promise<CoLoadingSettingRecord> {
-    const set = direction === "export" ? { checklistExport: steps } : { checklistImport: steps };
+  async saveChecklist(companyId: string, direction: "import" | "export", steps: string[], by: ChangedBy, planningVolumePct: number, expected?: string[], due?: { set: ChecklistDue[]; expected?: ChecklistDue[] }): Promise<CoLoadingSettingRecord> {
     // Against the steps in use: a company without its own list had the starting one.
-    const changed = (now: CoLoadingSettingRecord) => changesBetween({ steps: checklistFor(now, direction) }, { steps }, { steps: `checklist_${direction}` });
-    return writePart(companyId, by, planningVolumePct, set, (now) => !!expected && stepsDiffer(checklistFor(now, direction), expected), changed);
+    const dueNow = (now: CoLoadingSettingRecord) => dueFor(now, direction, checklistFor(now, direction));
+    // Days not given (a page opened before they were there) stay as they are, without those of a step taken off.
+    const dueThen = (now: CoLoadingSettingRecord) => due?.set ?? dueFor(now, direction, steps);
+    const kind = `checklist_${direction}`;
+    const changed = (now: CoLoadingSettingRecord) => changesBetween({ steps: checklistFor(now, direction), due: dueAsText(dueNow(now)) }, { steps, due: dueAsText(dueThen(now)) }, { steps: kind, due: `${kind}_due` });
+    const differs = (now: CoLoadingSettingRecord) => (!!expected && stepsDiffer(checklistFor(now, direction), expected)) || (!!due?.expected && dueAsText(dueNow(now)) !== dueAsText(due.expected));
+    return writePart(companyId, by, planningVolumePct, (now) => (direction === "export" ? { checklistExport: steps, checklistExportDue: dueThen(now) } : { checklistImport: steps, checklistImportDue: dueThen(now) }), differs, changed);
   },
 
   /**

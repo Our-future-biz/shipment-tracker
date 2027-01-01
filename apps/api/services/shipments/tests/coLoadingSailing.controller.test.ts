@@ -7,6 +7,8 @@ const who = vi.hoisted(() => ({ role: "user" }));
 const roll = vi.hoisted(() => ({ move: vi.fn(), link: vi.fn(), remove: vi.fn(), mark: vi.fn() }));
 const departure = vi.hoisted(() => ({ setStage: vi.fn(), preview: vi.fn() }));
 const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), setInvoicesIn: vi.fn(), boxCostChanges: vi.fn(), accruals: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
+const cancelling = vi.hoisted(() => ({ cancel: vi.fn(), list: vi.fn() }));
+const resting = vi.hoisted(() => ({ say: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
@@ -15,6 +17,8 @@ vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { fa
 vi.mock("../services/coLoadingMoved.service", () => ({ coLoadingMovedService: { carry: vi.fn() } }));
 vi.mock("../services/coLoadingStatus.service", () => ({ coLoadingStatusService: { set: vi.fn() } }));
 vi.mock("../services/coLoadingTodo.service", () => ({ coLoadingTodoService: { list: vi.fn(), setDone: vi.fn() } }));
+vi.mock("../services/coLoadingCancel.service", () => ({ coLoadingCancelService: cancelling }));
+vi.mock("../services/coLoadingRest.service", () => ({ coLoadingRestService: resting }));
 vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll }));
 vi.mock("../services/coLoadingDeparture.service", () => ({ coLoadingDepartureService: departure }));
 // The checklist, note and history read the database: a stand-in, as for the copy.
@@ -171,5 +175,23 @@ describe("a sailing's money, asked for over the API", () => {
     const expected = { vessel: "WEEK 51", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
     await call("coLoadingSailingDetails", { containerCount: 1, cutoffDate: "2026-12-01", expected });
     expect(service.setDetails).toHaveBeenLastCalledWith("s1", { containerCount: 1, cutoffDate: "2026-12-01" }, expect.anything(), expected);
+  });
+});
+
+describe("cancelling a sailing over the API (Council Outlay 19, K14)", () => {
+  it("is for managers and admins, by the caller's own company; the dates go along unless said otherwise", async () => {
+    const req = { reason: "Blank sailing", toSailingId: null };
+    who.role = "user";
+    await expect((async () => call("coLoadingSailingCancel", req))()).rejects.toMatchObject({ code: "permission_denied" });
+    expect(cancelling.cancel).not.toHaveBeenCalled();
+    who.role = "manager";
+    await call("coLoadingSailingCancel", req);
+    expect(cancelling.cancel).toHaveBeenCalledWith("s1", { ...req, copyFacts: true }, expect.objectContaining({ companyID: COMPANY, role: "manager" }));
+  });
+
+  it("lets everybody say where the rest went", async () => {
+    who.role = "user";
+    await call("coLoadingSailingRest", { shipmentId: "x", decision: "not_coming", seenAt: null });
+    expect(resting.say).toHaveBeenCalledWith("s1", "x", { decision: "not_coming", seenAt: null }, expect.objectContaining({ companyID: COMPANY }));
   });
 });

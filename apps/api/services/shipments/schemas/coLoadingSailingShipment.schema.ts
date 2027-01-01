@@ -22,7 +22,7 @@ export const coLoadingSailingShipmentTable = pgTable(
     linkedWeightKg: numeric("linked_weight_kg", { precision: 12, scale: 1 }),
     linkedVolumeCbm: numeric("linked_volume_cbm", { precision: 12, scale: 3 }),
     // A link taken off (deleted_at set): who took it off, as named then, and why - "removed" by
-    // hand, or "shipment_deleted" when the shipment itself was deleted. "" on a live link, and on
+    // hand, "cancelled" with its sailing (to the waiting list), or "shipment_deleted" when the shipment itself was deleted. "" on a live link, and on
     // one taken off before this was recorded.
     removedById: uuid("removed_by_id"),
     removedByName: text("removed_by_name").notNull().default(""),
@@ -45,6 +45,13 @@ export const coLoadingSailingShipmentTable = pgTable(
     shortNote: text("short_note").notNull().default(""),
     // On a loaded one: how many of its colli went in, when not all did. A remark: its weight, volume and money stay whole.
     loadedColli: integer("loaded_colli"),
+    // Where the colli that did not go in went (Council Outlay 19, W4; lib/coLoadingRest): "" while nobody has said, "sailing"
+    // (rest_sailing_id), "other_way" or "not_coming". A note beside the box: nothing is counted by it. Cleared with the number loaded.
+    restDecision: text("rest_decision").notNull().default(""),
+    restSailingId: uuid("rest_sailing_id"),
+    restNote: text("rest_note").notNull().default(""),
+    restByName: text("rest_by_name").notNull().default(""),
+    restAt: timestamp("rest_at", { withTimezone: true }),
     // Short-shipped here and still on this Master Job when the link was taken off, or when the Master Job was taken off
     // the sailing: it keeps its own vessel and dates all the same (coLoadingSailing.repository leftBehindOf). Null
     // once it leaves the Master Job; while the two are still together the sailing says it itself.
@@ -64,6 +71,8 @@ export const coLoadingSailingShipmentTable = pgTable(
     index("co_loading_sailing_shipment_sailing_idx").on(table.companyId, table.sailingId),
     // One live link per shipment: a shipment sits in one box at a time.
     uniqueIndex("co_loading_sailing_shipment_one_sailing").on(table.companyId, table.shipmentId).where(sql`deleted_at IS NULL`),
+    index("co_loading_sailing_shipment_rest_idx").on(table.companyId, table.restSailingId).where(sql`rest_sailing_id IS NOT NULL AND deleted_at IS NULL`),
+    check("co_loading_sailing_shipment_rest_check", sql`${table.restDecision} IN ('', 'sailing', 'other_way', 'not_coming')`),
     check("co_loading_sailing_shipment_load_state_check", sql`${table.loadState} IN ('booked', 'in_hub', 'loaded', 'short_shipped')`),
   ],
 );

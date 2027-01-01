@@ -153,3 +153,10 @@ export interface PlannerClearance {
   /** Along the floor, between the cargo and the doors. */
   lengthMm: number;
 }
+
+/** The loading plan of a Co-Loading sailing's box, as the warehouse that stuffs it reads it (Council Outlay 19, W7): the one saved last. */
+export interface SailingBoxPlan {
+  plan: LoadingPlanItem;
+  /** What the company works its plans out with: the loads are worked out from the plan's lines on the page. */
+  settings: PlannerSettings;
+}

@@ -15,6 +15,7 @@ import { Suspense, useEffect, useState } from "react";
 import { dropReturnPath, keepReturnPath, returnPathFor } from "@/lib/auth/returnTo";
 import { isAgentAccount } from "@/lib/agentAccount";
 import { onlyHomeOf, sentHomeFrom } from "@/lib/onlyHome";
+import { isWarehouseHand } from "@/lib/warehouseHand";
 
 const PUBLIC_PATHS = ["/login"];
 // Pages anyone with the link opens, signed in or not, without the app around them and without a
@@ -130,8 +131,8 @@ export const AppShell = ({ children }: AppShellProps) => {
       );
     }
 
-    // Authenticated, full-screen page (all an agent opens is) → no sidebar or top bar
-    if (isAgentAccount(user) || FULL_SCREEN_PATHS.some((p) => pathname.startsWith(p))) {
+    // Authenticated, full-screen page (all an agent or a warehouse hand opens is: floor mode, or a box's loading plan) → no sidebar or top bar
+    if (isAgentAccount(user) || isWarehouseHand(user) || FULL_SCREEN_PATHS.some((p) => pathname.startsWith(p))) {
       return <main className="min-h-screen bg-slate-50">{children}</main>;
     }
 

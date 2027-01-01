@@ -3,9 +3,11 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
 import { requireRole } from "../../../lib/rbac";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMessages, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, CancelledSailing, SailingCancelResult, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMessages, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingDepartureService } from "../services/coLoadingDeparture.service";
 import { coLoadingRollService } from "../services/coLoadingRoll.service";
+import { coLoadingCancelService } from "../services/coLoadingCancel.service";
+import { coLoadingRestService } from "../services/coLoadingRest.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
 import { coLoadingLookService } from "../services/coLoadingLook.service";
 import { coLoadingLogService } from "../services/coLoadingLog.service";
@@ -36,6 +38,41 @@ export const coLoadingSailingGet = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id" },
   async ({ id }: { id: string }): Promise<CoLoadingSailingItem> => {
     return service.page(id, getAuthData()!.companyID);
+  },
+);
+
+// A manager cancels a sailing that will not sail (Council Outlay 19, K14), before it has left: its shipments go to another
+// sailing of the service, or - `toSailingId` null - to the waiting list, with one reason. It stays in the record, off the board,
+// the schedule and the quotes.
+export const coLoadingSailingCancel = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/cancel" },
+  async ({ id, reason, toSailingId, copyFacts }: { id: string; reason: string & MaxLen<1200>; toSailingId: string | null; copyFacts?: boolean }): Promise<SailingCancelResult> => {
+    return coLoadingCancelService.cancel(id, { reason, toSailingId, copyFacts: copyFacts ?? true }, requireRole("superadmin", "admin", "manager"));
+  },
+);
+
+// The service's cancelled sailings, the last one first, each with how many customers are still to tell. For everyone; no money.
+export const coLoadingCancelledSailings = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/cancelled-sailings" },
+  async ({ id }: { id: string }): Promise<{ data: CancelledSailing[] }> => ({ data: await coLoadingCancelService.list(id, getAuthData()!.companyID) }),
+);
+
+interface CoLoadingRestRequest {
+  id: string;
+  shipmentId: string;
+  /** "sailing" (with `toSailingId`), "other_way" or "not_coming"; "" takes the word back */
+  decision: string & MaxLen<20>;
+  toSailingId?: string;
+  note?: string & MaxLen<1200>;
+  /** When the page showed that it was said last (the row's rest.at), null for an open one: said again since, it is refused */
+  seenAt: string | null;
+}
+
+// Where the rest of a shipment loaded in part went (Council Outlay 19, W4). For everyone; nothing is counted by it.
+export const coLoadingSailingRest = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/shipments/:shipmentId/rest" },
+  async ({ id, shipmentId, ...asked }: CoLoadingRestRequest): Promise<void> => {
+    await coLoadingRestService.say(id, shipmentId, asked, getAuthData()!);
   },
 );
 
