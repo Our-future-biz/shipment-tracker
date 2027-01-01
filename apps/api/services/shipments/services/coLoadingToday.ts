@@ -2,7 +2,7 @@ import log from "encore.dev/log";
 import { businessDay } from "../../../lib/businessDate";
 import { dueDatesOf, dueFor, overdueSteps } from "../lib/coLoadingChecklistDue";
 import { checklistFor, checklistOf } from "../lib/coLoadingLog";
-import { checklistProgress, hubDue, missingInHub, toComeIn } from "../lib/coLoadingToday";
+import { checklistProgress, hubDue, hubState, missingInHub, toComeIn } from "../lib/coLoadingToday";
 import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
@@ -37,7 +37,7 @@ export async function inHubOf(boxes: readonly Box[], today = businessDay(new Dat
   const toAsk = (b: Box) => (b.direction === "export" ? b.rows.filter(toComeIn).map((r) => r.shipmentId) : []);
   const ids = due.flatMap(toAsk);
   const warehouse = ids.length > 0 ? await warehouseStatesOf(ids) : null;
-  const states = new Map((warehouse?.states ?? []).map((w) => [w.shipmentId, w.state]));
+  const states = new Map((warehouse?.states ?? []).map((w) => [w.shipmentId, hubState(w)!]));
   return new Map(due.filter((b) => toAsk(b).length === 0 || warehouse?.shown).map((b) => [b.id, missingInHub(b.rows, states)]));
 }
 

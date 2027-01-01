@@ -7,7 +7,7 @@ import type { CoLoadingSailing, CoLoadingSailingNew } from "@/hooks/useCoLoading
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday } from "@/lib/date";
 import { HINT, LABEL_TEXT, MODAL_TITLE, TD, TH } from "@/styles/ui";
-import { alreadyThere, SEVERAL_COUNTS, SEVERAL_STEPS, severalPlan, severalRowProblem, severalRows, withCutoff, withDeparture, type SeveralRow } from "../_lib/severalSailings";
+import { alreadyThere, SEVERAL_COUNTS, SEVERAL_STEPS, severalPlan, severalRowProblem, relaidRows, severalRows, withCutoff, withDeparture, type SeveralRow } from "../_lib/severalSailings";
 import { SailingDayInput } from "./SailingDayInput";
 
 interface CreateSeveralModalProps {
@@ -34,19 +34,26 @@ export function CreateSeveralModal({ open, onClose, sailings, frequency, saving,
   const [edited, setEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The rows anew: another number of them, another step or another first departure.
-  const lay = (next: { count?: number; step?: number; first?: string }) => {
+  // The rows somebody changed, by their place: laying the others anew keeps them.
+  const [changedRows, setChangedRows] = useState<ReadonlySet<number>>(new Set());
+
+  // The rows anew: another number of them, another step or another first departure. `keep`: with what was typed in them.
+  const lay = (next: { count?: number; step?: number; first?: string }, keep = false) => {
     const [c, s, f] = [next.count ?? count, next.step ?? step, next.first ?? first];
     setCount(c);
     setStep(s);
     setFirst(f);
-    setRows(plan ? severalRows(plan, f, s, c, sailings, today) : []);
-    setHalf(new Set());
+    const fresh = plan ? severalRows(plan, f, s, c, sailings, today) : [];
+    const moved = next.step !== undefined || next.first !== undefined;
+    setRows(keep ? relaidRows(fresh, rows, changedRows, moved, today) : fresh);
+    if (!keep) setChangedRows(new Set());
+    // A day typed in part is still there when only the number of rows changed.
+    setHalf(keep && !moved ? new Set([...half].filter((k) => Number(k.split("-")[0]) < c)) : new Set());
     setError(null);
     ask.stay();
   };
   const relay = (next: Parameters<typeof lay>[0]) => {
-    lay(next);
+    lay(next, true);
     setEdited(true);
   };
   // The sailings are read again as it opens: until something is changed, the rows follow what a colleague made meanwhile.
@@ -65,6 +72,7 @@ export function CreateSeveralModal({ open, onClose, sailings, frequency, saving,
   const ask = useAskToDiscard({ saving, unsaved: edited, onClose: close });
   const change = (i: number, next: (row: SeveralRow) => SeveralRow) => {
     setRows((now) => now.map((r, at) => (at === i ? next(r) : r)));
+    setChangedRows((now) => new Set([...now, i]));
     setEdited(true);
     setError(null);
     ask.stay();

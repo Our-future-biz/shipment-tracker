@@ -367,7 +367,7 @@ export function SailingShipmentsTab({
               Load list <DownOutlined className="text-[10px]" />
             </Button>
           </Dropdown>
-          <Tooltip title={closed ? closedHint : factsUnread ?? (factsLoading ? "Reading what the shipments hold…" : "The sailing's vessel, voyage, departure, cut-off and the ETA worked out, written to its shipments after a preview")}>
+          <Tooltip title={closed ? closedHint : factsUnread ?? (factsLoading ? "Reading what the shipments hold…" : "The sailing's vessel, voyage, departure and the ETA worked out, written to its shipments after a preview")}>
             <Button size="small" icon={<CopyOutlined />} disabled={closed || linked.length === 0 || factsLoading || factsFailed} onClick={() => setCopying(true)}>
               Copy to shipments{toCopy > 0 ? ` (${toCopy})` : ""}
             </Button>

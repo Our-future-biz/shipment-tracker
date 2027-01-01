@@ -104,7 +104,7 @@ class CoLoadingAgentRecordRepository {
   async newsOf(serviceIds: string[], agentCustomerId: string, companyId: string, userId: string | null, since: Date) {
     if (serviceIds.length === 0) return [];
     return db
-      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: sailings.id, service: services.name, ...sailingName, did: acts.did, text: acts.agentText, at: acts.at })
+      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: sailings.id, service: services.name, ...sailingName, did: acts.did, shipmentIds: acts.shipmentIds, text: acts.text, agentText: acts.agentText, at: acts.at })
       .from(acts)
       .innerJoin(services, onService(companyId))
       .leftJoin(sailings, onSailing(companyId))

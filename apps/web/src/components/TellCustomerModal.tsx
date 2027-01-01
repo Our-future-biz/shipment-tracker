@@ -17,6 +17,7 @@ import { mailtoLink } from "@/lib/mailto";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 import {
+  NOTICE_DATE_KEYS,
   NOTICE_KIND_OPTIONS,
   asksForPapers,
   datesBeforeEta,
@@ -34,6 +35,8 @@ import {
   recordedKind,
   standardDraft,
   toTemplate,
+  waitingDraft,
+  waitsAfter,
   type NoticeDateKey,
   type NoticeDates,
   type NoticeKindValue,
@@ -115,19 +118,21 @@ export function TellCustomerModal({ shipment, tracking, initialKind, initialPart
   const contact = useMemo(() => findContact(contacts, picId, pic), [contacts, picId, pic]);
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (pic ?? "");
   // The Co-Loading sailing it is on now, as the page's header has read it (no request of its own): a roll notice, and one of changed dates, names it and its departure.
-  const { sailing: sailingNow, isRead: sailingRead } = useShipmentSailingOnPage(shipment);
+  const { sailing: sailingNow, takenOff, isRead: sailingRead } = useShipmentSailingOnPage(shipment);
   const rolledTo = kind === "rolled" || kind === "dates_changed" ? sailingNow : null;
   // On none, its own vessel and ETD are the sailing it was rolled to (a master job's new schedule), while it has not left.
   const ownSailing = sailingRead && !sailingNow && !shipment.actualDeparture;
+  // Taken off a sailing and on none since: what stands on it is the old sailing's, so none is named as the new one.
+  const waits = kind === "rolled" && ownSailing ? waitsAfter(shipment, takenOff) : null;
   const datesNow = useMemo(() => noticeDates(shipment, tracking.milestones), [shipment, tracking.milestones]);
   const values = useMemo(
-    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", rolledTo, writtenWith ?? datesNow, ownSailing),
-    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, rolledTo, writtenWith, datesNow, ownSailing],
+    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", rolledTo, writtenWith ?? datesNow, ownSailing && !waits, !!waits),
+    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, rolledTo, writtenWith, datesNow, ownSailing, waits],
   );
   // By phone the message is not used: what is said is what the dialog shows now.
   const told = writtenWith && channel === "email" ? datesTold(writtenWith, datesNow, `${subject}\n${message}`) : datesNow;
   const movedSince = movedDatesText(told, datesNow);
-  const leftOut = datesBeforeSailing(told, tracking.milestones, rolledTo);
+  const leftOut = waits ? NOTICE_DATE_KEYS.filter((key) => told[key]) : datesBeforeSailing(told, tracking.milestones, rolledTo);
   const leftOutByEta = datesBeforeEta(told, tracking.milestones, rolledTo);
   const draftKey = `${kind}:${language}`;
   // An arrival notice with no ETA (a delivery advice with no delivery date) tells the customer no date: it is
@@ -152,10 +157,10 @@ export function TellCustomerModal({ shipment, tracking, initialKind, initialPart
   // A kind and language start from its wording, filled in as far as what has loaded tells.
   useEffect(() => {
     if (writtenWith) return;
-    const filled = fillDraft(texts[draftKey] ?? standardDraft(kind, language), values);
+    const filled = fillDraft(waits ? waitingDraft(waits, language) : (texts[draftKey] ?? standardDraft(kind, language)), values);
     setSubject(filled.subject);
     setMessage(filled.message);
-  }, [draftKey, kind, language, texts, values, writtenWith]);
+  }, [draftKey, kind, language, texts, values, waits, writtenWith]);
 
   // Another kind or language writes the message anew: one the user typed in is asked about first.
   const startAfresh = (pick: () => void) => {
@@ -258,7 +263,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, initialPart
   // A left-out date stays on record as the last one known, so putting it right brings "Customer not told".
   const toldText = noticeDatesText(told);
   const leftOutText = [
-    leftOut.length > 0 && `before the new departure: ${noticeDatesText(told, leftOut)}`,
+    leftOut.length > 0 && `${waits ? "of the sailing it was on" : "before the new departure"}: ${noticeDatesText(told, leftOut)}`,
     leftOutByEta.length > 0 && `before the new ETA: ${noticeDatesText(told, leftOutByEta)}`,
   ]
     .filter(Boolean)
@@ -398,7 +403,8 @@ export function TellCustomerModal({ shipment, tracking, initialKind, initialPart
                 <Button
                   size="small"
                   type="link"
-                  disabled={!ready}
+                  disabled={!ready || !!waits}
+                  title={waits ? "This wording is for a shipment that waits for another sailing: your own one for Rolled stays as it is." : undefined}
                   loading={save.isPending}
                   onClick={keepWording}
                 >

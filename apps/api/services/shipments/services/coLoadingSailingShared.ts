@@ -73,6 +73,21 @@ export async function masterJobArrivalsOf(rows: readonly CoLoadingSailingRecord[
   );
 }
 
+/**
+ * The ETA a message for the sailing gives a shipment newly on it, by sailing (web customerMessages messageArrival): its Master
+ * Job's - a day before the departure is none - else the one worked out from the service's transit days.
+ */
+export async function sailingEtasOf(rows: readonly CoLoadingSailingRecord[], transitOf: (r: CoLoadingSailingRecord) => Transit, companyId: string): Promise<Map<string, string | null>> {
+  const arrivals = await masterJobArrivalsOf(rows, transitOf, companyId);
+  return new Map(
+    rows.map((r) => {
+      const held = arrivals.get(r.id)?.masterJobArrival;
+      const carrier = held?.actualArrival ?? held?.estimatedArrival;
+      return [r.id, carrier && (!r.departureDate || carrier >= r.departureDate) ? carrier : arrivalOf(r.departureDate, transitOf(r)).etaPort];
+    }),
+  );
+}
+
 /** How many things are to be put right by hand on each of these sailings (Council Outlay 19, T2); null when it could not be counted: no mark is shown then, never a 0. */
 export async function toPutRightOf(rows: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, number> | null> {
   try {

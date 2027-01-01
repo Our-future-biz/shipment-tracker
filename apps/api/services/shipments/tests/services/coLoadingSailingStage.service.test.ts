@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({
+const repo = vi.hoisted(() => ({ waitingCustomersOf: vi.fn(async (): Promise<{ customer: string; customerId: string | null }[]> => []), cargoOfShipments: vi.fn(async (): Promise<Map<string, unknown>> => new Map()),
   get: vi.fn(),
   setStageRecorded: vi.fn(),
   setLoadStates: vi.fn(),
@@ -30,6 +30,7 @@ vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAtt
 vi.mock("../../services/coLoadingMatchNotice.service", () => ({ coLoadingMatchNoticeService: { nameScreened: vi.fn(async () => undefined), companyScreened: vi.fn(async () => 0) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const onMasterJob = vi.hoisted(() => ({ containers: [] as { containerNumber: string; sealNumber: string }[] }));
+vi.mock("../../services/masterJobBoxFollow", () => ({ countedHouses: vi.fn(async () => []) }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: async (id: string) => ({ id, loadType: "Consolidation" }) } }));
@@ -396,6 +397,15 @@ describe("a link as Loaded to a sailing that has left, with a party that matched
     expect(await service.linkShipments(SAILING, [id], MANAGER, "Was aboard", "loaded")).toMatchObject({ linked: 1 });
   });
 
+  it("is a manager's word too with a party nobody screened, or dangerous goods nobody named: what would have held the box", async () => {
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValueOnce({ read: true, shipments: [{ shipmentId: id, parties: [], unscreened: 1, hits: 0 }] });
+    await expect(service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("never screened") });
+    screened(0);
+    repo.cargoOfShipments.mockResolvedValueOnce(new Map([[id, { dangerous: "Yes", cargoDimensions: [] }]]));
+    await expect(service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("no UN number and class") });
+    expect(await service.linkShipments(SAILING, [id], MANAGER, "Was aboard", "loaded")).toMatchObject({ linked: 1 });
+  });
+
   it("is anyone's without a match, as Short-shipped, and before the sailing leaves", async () => {
     screened(0);
     expect(await service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).toMatchObject({ linked: 1 });
@@ -445,6 +455,11 @@ describe("who fills the box, after a customer was renamed", () => {
     expect(repo.boxShipmentsOf).toHaveBeenLastCalledWith([SAILING, ahead], COMPANY);
     repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [cargo("s1", "Acme s.r.o.")]], [ahead, [cargo("s3", "Acme s.r.o.")]]]));
     expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ shipments: 1, notSeen: false }]);
+    // Nor is one whose shipment waits for a box, as after a cancelled sailing.
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [cargo("s1", "Acme s.r.o.")]]]));
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ notSeen: true }]);
+    repo.waitingCustomersOf.mockResolvedValueOnce([{ customer: "Acme s.r.o.", customerId: ACME }]);
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ notSeen: false }]);
   });
 
   it("asks for the companies a name typed by hand reads as, and joins the one that had it before", async () => {

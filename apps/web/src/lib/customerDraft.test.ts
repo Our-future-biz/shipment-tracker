@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, asksForPapers, datesBeforeEta, datesBeforeSailing, datesInText, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, missingPapers, movedDatesText, notSailedYet, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, asksForPapers, datesBeforeEta, datesBeforeSailing, datesInText, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, missingPapers, movedDatesText, notSailedYet, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate, waitingDraft, waitsAfter } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -350,6 +350,21 @@ describe("a notice worth sending (Council Outlay 17, H4)", () => {
     expect(fillDraft(kept, of()).message).toBe(fillDraft(standardDraft("arrival_notice", "en"), of()).message);
     const without = fillDraft(standardDraft("arrival_notice", "en"), of());
     expect(toTemplate({ ...without, message: without.message.replace(of().papers, "") }, of(), true).message).not.toContain("{papers}");
+  });
+
+  it("names no vessel and no date of a shipment that waits for another sailing: what stands on it is the old one's", () => {
+    const old = { vessel: "MSC ANNA", voyage: "445W", cancelled: true };
+    expect(waitsAfter(full, old)).toBe("cancelled");
+    expect(waitsAfter(full, { ...old, vessel: "msc anna ", cancelled: false })).toBe("taken_off");
+    // Another vessel on it is the one its master job goes with now; one that has left waits for none.
+    expect(waitsAfter(full, { ...old, vessel: "MSC BELLA" })).toBeNull();
+    expect(waitsAfter({ ...full, actualDeparture: "2027-01-09" }, old)).toBeNull();
+    expect(waitsAfter(full, null)).toBeNull();
+    const planned = [{ key: "departed", planned: "2027-01-09", actual: null }, { key: "arrived", planned: "2027-02-09", actual: null }] as TrackingMilestone[];
+    const { subject, message } = fillDraft(waitingDraft("cancelled", "en"), draftValues(full, planned, "en", "", "", null, undefined, false, true));
+    expect(subject).toContain("sailing cancelled");
+    expect(message).toContain("has been cancelled. We will let you know the new sailing.");
+    expect(message).not.toMatch(/MSC ANNA|\d\d\.\d\d\.2027/);
   });
 
   it("names the vessel it was rolled to from the shipment itself when it is on no sailing, never else", () => {

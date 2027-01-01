@@ -295,10 +295,12 @@ export function boxVerdict(loads: readonly { container: { name: string } }[], no
   return null;
 }
 
+const colliOf = (lines: readonly DraftLine[]): number => lines.reduce((sum, l) => sum + (l.colli ?? 0), 0);
+
 /**
  * Whether a plan of a sailing's box no longer holds the box's cargo (Council Outlay 14, C1): a
  * shipment joined or left the sailing, or the lines of a shipment that has its sizes changed. A
- * shipment with no sizes on its job is judged by its being there only: its sizes are typed in the
+ * shipment with no sizes on its job is judged by its being there and by its colli: its sizes are typed in the
  * plan, which is no difference.
  */
 export function boxCargoDiffers(planLines: readonly DraftLine[], jobLines: readonly DraftLine[]): boolean {
@@ -309,7 +311,10 @@ export function boxCargoDiffers(planLines: readonly DraftLine[], jobLines: reado
   if (jobs.length !== inPlan.length || jobs.some((job) => !inPlan.some((have) => sameJobNumber(have, job)))) return true;
   return jobs.some((job) => {
     const ofJob = jobLines.filter((l) => l.group === job);
+    const ofPlan = plan.filter((l) => l.group && sameJobNumber(l.group, job));
     const sized = ofJob.every((l) => l.lengthMm !== null && l.widthMm !== null && l.heightMm !== null && l.weightKg !== null && l.colli !== null);
-    return sized && cargoDiffers(plan.filter((l) => l.group && sameJobNumber(l.group, job)), ofJob);
+    if (sized) return cargoDiffers(ofPlan, ofJob);
+    const counted = [...ofPlan, ...ofJob].every((l) => l.colli !== null);
+    return counted && colliOf(ofPlan) !== colliOf(ofJob);
   });
 }

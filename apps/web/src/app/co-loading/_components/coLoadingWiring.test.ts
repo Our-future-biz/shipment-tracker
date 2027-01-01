@@ -597,6 +597,6 @@ describe("the morning view (Council Outlay 19, step 3)", () => {
   // the service's list did not say that a container was over its own limit.
   it("shows a floor account its box's loading plan with no office menu, and a container over its own limit on the service's list", () => {
     expect(readFileSync(join(__dirname, "../../AppShell.tsx"), "utf8")).toMatch(/isAgentAccount\(user\) \|\| isWarehouseHand\(user\) \|\| FULL_SCREEN_PATHS/);
-    expect(source("CoLoadingSailings.tsx")).toContain('["put-right", "container-over", "rest", "overdue"]');
+    expect(source("CoLoadingSailings.tsx")).toContain("<AttentionChips flags={sailingListAttention(s, today)} />");
   });
 });

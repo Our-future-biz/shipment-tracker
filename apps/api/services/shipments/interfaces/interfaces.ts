@@ -3197,6 +3197,8 @@ export interface AgentCostCharge {
   what: string;
   amount: number;
   currency: string;
+  /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency), as the box costs are (Council Outlay 19, F12). */
+  amountHidden?: boolean;
   status: "waiting" | "accepted" | "refused";
   /** Why it was refused. */
   reason: string;
@@ -3220,8 +3222,6 @@ export interface AgentCostToDecide extends AgentCostCharge {
   goesTo?: "origin" | "ocean" | "destination" | "extra";
   /** For a manager, of a charge for a container: the box's three costs as they are now, for picking another than `goesTo`. */
   boxCosts?: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean }[];
-  /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency), as the box costs are (Council Outlay 19, F12). */
-  amountHidden?: boolean;
 }
 
 /** The agent's Money page. */
@@ -3995,6 +3995,12 @@ export interface MessageShipment {
   etaWarehouse: string | null;
   /** The sailing it is on now, one of `sailings`; null when it is on none. */
   sailingId: string | null;
+  /** "Sailed" of one loaded in part: how many of its colli went. */
+  loadedColli?: number;
+  /** "Rolled": its sailing was cancelled. Left out, it was moved - and, on none now, taken off since. */
+  sailingCancelled?: true;
+  /** "Dates changed": the departure moved, so the sailing's ETA goes before the shipment's own, which may be from before. */
+  departureMoved?: true;
   /** What the list showed of it as this was read, to be sent with the recording. */
   seen: { toldAt?: string; movedAt?: string };
 }
@@ -4071,6 +4077,8 @@ export interface CoLoadingSailingItem {
   notTold?: number;
   /** Bookings still to confirm to the customer before the cut-off (Council Outlay 19, S4); left out when that could not be counted. */
   toConfirm?: number;
+  /** On the board and its service's list of sailings: its parties not screened and those that matched (CoLoadingBoardSailing says it in full). */
+  screening?: { unscreened: number; hits: number; read?: boolean };
   /** On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
   /** On the same reads: shipments in the box that are dangerous goods with no UN number and class (Council Outlay 19, C4). */
@@ -4148,6 +4156,8 @@ export interface ShipmentSailingItem extends CoLoadingSailingItem {
 export interface ShipmentSailing {
   /** The sailing it is on; null when it is on none. */
   on: ShipmentSailingItem | null;
+  /** On none now: the sailing it was last taken off, and whether that one was cancelled. The vessel still on the shipment may be this one's. Left out when it never was on one. */
+  takenOff?: { vessel: string; voyage: string; cancelled: boolean };
   /** The open services that stand for its Service Name and take its kind of shipment; empty when Co-Loading is not for it. */
   services: { id: string; name: string }[];
   /** Those services' sailings still to come (no departure date, or one of today or later), the soonest first - and those of the open service it is on, where it moves, also when its Service Name says another. */
@@ -4678,6 +4688,8 @@ export interface CoLoadingWarehouseState {
   box: { number: string; stuffed: boolean } | null;
   /** Export cargo at the hub that has not left it (Test Council S5-06). */
   stillAtHub: boolean;
+  /** Part of the cargo is still to come in: another gate record of the shipment is only expected. */
+  partExpected?: true;
   /** Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on Co-Loading's reads (S5-01). */
   payment: string;
   /** Who collects the cargo: customer | us | unknown (S5-02). */
@@ -5121,9 +5133,10 @@ export interface BoxCostChange {
    * taken back (in the old note) (Review 2 money M2).
    * "costs_checked": a manager checked the box costs for the departure date in the new note, and left them as they are.
    * "agent_booking": a handling agent's booking, the whole sentence in the new note. "load_state": shipments marked in the
-   * box, how many in the new amount and the mark in the new note.
+   * box, how many in the new amount and the mark in the new note. "rest": where the rest of a shipment loaded in part went,
+   * the whole sentence in the new note. "screening": the parties' screening as the box left, in the reason. "cancelled": why, in the new note.
    */
-  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state";
+  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state" | "rest" | "screening" | "cancelled";
   oldAmount: number | null;
   oldCurrency: string;
   oldNote: string;

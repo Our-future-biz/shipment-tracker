@@ -4,7 +4,7 @@ const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn(), departureChangesOf: vi
 const sailings = vi.hoisted(() => ({ getKept: vi.fn(), cargoOfShipments: vi.fn(), sailingsOf: vi.fn() }));
 const notices = vi.hoisted(() => ({ ofKind: vi.fn(), createForShipments: vi.fn() }));
 const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn(), _internalCustomerRefs: vi.fn() }));
-vi.mock("../../services/coLoadingSailingShared", () => ({ toItem: (r: object) => ({ ...r }), masterJobArrivalsOf: async () => new Map() }));
+vi.mock("../../services/coLoadingSailingShared", () => ({ toItem: (r: object) => ({ ...r }), masterJobArrivalsOf: async () => new Map(), sailingEtasOf: async () => new Map() }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: { get: async () => ({ direction: "export", deliverTo: "Sklad Uhříněves" }) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));

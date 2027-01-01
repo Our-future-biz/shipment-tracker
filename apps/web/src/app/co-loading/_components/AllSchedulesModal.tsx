@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Checkbox, Spin } from "antd";
 import { AppModal } from "@/components/AppModal";
 import type { BoardSailing } from "@/hooks/useCoLoadingServices";
@@ -36,6 +36,12 @@ export function AllSchedulesModal({
   const message = useMessages();
   const [language, setLanguage] = useState<NoticeLanguage>("en");
   const [left, setLeft] = useState<string[]>([]);
+  // Each opening starts anew: a service left out for one customer is not quietly left out for the next.
+  useEffect(() => {
+    if (!open) return;
+    setLanguage("en");
+    setLeft([]);
+  }, [open]);
   const today = businessToday();
   const { toSend, nothing } = allSchedules(services, sailings ?? [], today, formatDate, language);
   const picked = toSend.filter((s) => !left.includes(s.id)).map((s) => s.schedule);

@@ -174,6 +174,11 @@ export interface BoxPlanning {
   asItLeft?: boolean;
 }
 
+/** Dangerous cargo by the shipment's own tick, or by a line that names a UN number or a class, whatever the tick says. */
+const isDangerous = (s: Pick<BoxShipment, "dangerous" | "cargoDimensions">): boolean => yes(s.dangerous) || adrOf(s.cargoDimensions).length > 0;
+/** Dangerous goods with no UN number and class on their lines. */
+export const dangerousNotNamed = (s: Pick<BoxShipment, "dangerous" | "cargoDimensions">): boolean => isDangerous(s) && unnamedGoods(s.cargoDimensions);
+
 /** Whether a row is dangerous cargo in the box or meant for it (owner's decision, 29 Dec 2026). */
 export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState">): boolean => r.dangerous && aboard(r);
 
@@ -250,8 +255,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     const weightKg = round(figures.weightKg, 1);
     const volumeCbm = round(figures.volumeCbm, 3);
     const tooBig = capacity !== null && (weightKg > capacity.maxKg || (capacity.insideCbm !== null && volumeCbm > capacity.insideCbm));
-    // A line that names a UN number or a class makes it dangerous cargo too, whatever the shipment's own tick says.
-    const dangerous = yes(s.dangerous) || adrOf(s.cargoDimensions).length > 0;
+    const dangerous = isDangerous(s);
     return {
       shipmentId: s.id,
       jobNumber: s.jobNumber,
@@ -271,7 +275,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       // Dangerous now, and it was not on the day it was linked (Owl Council 2, C10): whoever closes the box must know.
       dangerousSinceLinked: dangerous && s.dangerousAtLink === false,
       adr: adrOf(s.cargoDimensions),
-      ...(dangerous && unnamedGoods(s.cargoDimensions) ? { dangerousUnnamed: true as const } : {}),
+      ...(dangerousNotNamed(s) ? { dangerousUnnamed: true as const } : {}),
       ...(s.exportMrn ? { exportMrn: s.exportMrn } : {}),
       outOfGauge: yes(s.outOfGauge),
       temperatureControlled: yes(s.temperatureControlled),

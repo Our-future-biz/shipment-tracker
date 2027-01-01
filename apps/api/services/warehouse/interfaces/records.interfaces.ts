@@ -649,6 +649,8 @@ export interface ContainerLoadingPlan {
   equipment: string;
   /** Any of its houses is booked on a sailing; without one there is no plan to look for. */
   onSailing: boolean;
+  /** Its houses are booked on several sailings and no single one has most of them: no plan is shown then. */
+  severalSailings?: true;
   /** Null while nobody made a plan of the sailing's box. */
   box: SailingBoxPlan | null;
 }

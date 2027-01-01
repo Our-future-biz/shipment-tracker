@@ -79,7 +79,7 @@ export function todayCounts(board: Board, today: string): TodayCount[] {
     },
     { key: "over", label: "Boxes over the limit", n: board.sailings.filter(isOver).length, tone: "red", hint: "Sailings still to leave with more volume or weight than the box takes" },
     { key: "agent", label: "Agent waiting for us", n: known(board.services, (s) => s.agentWaiting), tone: "amber", hint: "What handling agents wait for: bookings, proposed boxes, changes, charges and files to answer" },
-    { key: "told", label: "Customers not told", n: toldOf(known(both, (s) => s.notTold), cancelled), tone: "amber", hint: "Shipments rolled to another sailing, off a cancelled one, or sailed, whose customer nobody has told yet" },
+    { key: "told", label: "Customers not told", n: toldOf(known(both, (s) => s.notTold), cancelled), tone: "amber", hint: "Shipments rolled to another sailing, left behind, off a cancelled one, with new dates, or sailed, whose customer nobody has told yet" },
     { key: "waiting", label: "With no sailing", n: waitingOnce(board.services), tone: "slate", hint: "Shipments of the services that are on no sailing yet" },
   ];
 }
@@ -96,9 +96,15 @@ export function weekOf(day: string): { from: string; to: string } {
 export type BoardServiceRow = Service & { flags: AttentionFlag[]; older: string };
 export type BoardSailingRow = Sailing & { flags: AttentionFlag[] };
 
-/** The cancelled sailings the board names under `show` (Council Outlay 19, K14): with everything and under what needs a look, and those with customers to tell under that count. */
+/** The cancelled sailings the board names under `show` (Council Outlay 19, K14): with everything and under what needs a look, those with customers to tell under that count, and those with something to put right by hand under the red marks, as the bell counts them. */
 export const cancelledShown = (board: Pick<Board, "cancelledToTell">, show: BoardShow | null): interfaces.CancelledSailing[] =>
-  show === null || show === "look" ? (board.cancelledToTell ?? []) : show === "told" ? (board.cancelledToTell ?? []).filter((s) => (s.notTold ?? 0) > 0) : [];
+  show === null || show === "look"
+    ? (board.cancelledToTell ?? [])
+    : show === "told"
+      ? (board.cancelledToTell ?? []).filter((s) => (s.notTold ?? 0) > 0)
+      : show === "red"
+        ? (board.cancelledToTell ?? []).filter((s) => (s.toPutRight ?? 0) > 0)
+        : [];
 
 /** What is still to do on a cancelled sailing: "3 customers to tell · 1 to put right by hand". */
 export const cancelledToDo = (s: Pick<interfaces.CancelledSailing, "notTold" | "toPutRight">): string =>

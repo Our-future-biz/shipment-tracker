@@ -34,11 +34,18 @@ export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) 
     qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
     // The service's list of sailings shows each box's fill too.
     qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }),
+    invalidateBoard(qc),
   ]);
 }
 
 /** The board: every sailing on it carries its count of customers still to tell. */
 export const BOARD_KEY = [...LIST_KEY, "board"];
+
+/** The bell about sailings with a red mark: counted from the board, so what changes the board changes it too. */
+export const TO_LOOK_AT_KEY = [...LIST_KEY, "to-look-at"];
+
+/** The board and the bell that counts its red marks, read again. */
+export const invalidateBoard = (qc: QueryClient) => Promise.all([qc.invalidateQueries({ queryKey: BOARD_KEY }), qc.invalidateQueries({ queryKey: TO_LOOK_AT_KEY })]);
 
 /**
  * Every sailing's customer notices: a "sailed" or "rolled" notice recorded on a shipment's own page
@@ -57,7 +64,7 @@ export function afterSailingLogWrite(qc: QueryClient, id: string, log: interface
   qc.setQueryData(sailingKey(id, "log"), log);
   // How far its checklist is stands in the sailing's header, on its tab and on the board (Council Outlay 19, K11).
   void qc.invalidateQueries({ queryKey: sailingKey(id), exact: true });
-  void qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true });
+  void invalidateBoard(qc);
   return qc.invalidateQueries({ queryKey: sailingKey(id, "box-cost-changes") });
 }
 

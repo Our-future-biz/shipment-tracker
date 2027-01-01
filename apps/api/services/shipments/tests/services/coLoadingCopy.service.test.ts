@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn() }));
 const services = vi.hoisted(() => ({ requireOpen: vi.fn(), get: vi.fn() }));
+const todo = vi.hoisted(() => ({ keep: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
+vi.mock("../../services/coLoadingTodo.service", () => ({ coLoadingTodoService: todo }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
 
 import { APIError } from "encore.dev/api";

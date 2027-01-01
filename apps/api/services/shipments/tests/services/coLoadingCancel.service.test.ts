@@ -15,6 +15,8 @@ vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: async () => [{ id
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: chat }));
+const charges = vi.hoisted(() => ({ waitingOnBox: vi.fn() }));
+vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: charges }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: agent }));
 vi.mock("../../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll }));
 vi.mock("../../services/coLoadingRollShared", () => ({ nameOf: (s: { vessel: string }) => s.vessel, jobsOf: (l: { jobNumber: string }[]) => l.map((x) => x.jobNumber).join(", ") }));
@@ -47,6 +49,7 @@ beforeEach(() => {
   services.requireOpen.mockResolvedValue({ id: "svc", handlingAgentId: null });
   waiting.waitingOn.mockResolvedValue(new Map());
   hub.warehouseFactsOf.mockResolvedValue(new Map());
+  charges.waitingOnBox.mockResolvedValue(0);
   roll.move.mockResolvedValue({ notes: ["moved note"] });
   roll.remove.mockResolvedValue({ notes: [] });
 });
@@ -71,8 +74,23 @@ describe("cancelling a sailing", () => {
     expect(roll.move).not.toHaveBeenCalled();
     expect(done).toMatchObject({ moved: 0, waiting: 2 });
     expect(todo.keep.mock.calls[0]![1]).toEqual([expect.stringContaining("MCZ1"), expect.stringContaining("Box costs")]);
+    // Asked of the charges for the box itself: one that waits can only be refused once its sailing is cancelled.
+    expect(charges.waitingOnBox).toHaveBeenCalledWith(FROM, COMPANY);
     // The reason is ours: the agent is told that it was cancelled, no more.
     expect(agent.add).toHaveBeenCalledWith("ours", expect.objectContaining({ agentCustomerId: "ag", sailingId: FROM, text: "Sailing WEEK 51 was cancelled. Reason: Blank sailing", agentText: "Sailing WEEK 51 was cancelled" }), MANAGER);
+  });
+
+  it("says that the agent's charges for the box still wait, and keeps what the cancellation itself could not do", async () => {
+    charges.waitingOnBox.mockResolvedValue(2);
+    chat.createForCompany.mockRejectedValue(new Error("down"));
+    const done = await service.cancel(FROM, ask(), MANAGER);
+    const kept = todo.keep.mock.calls[0]![1] as string[];
+    expect(kept.some((w) => w.startsWith("2 charges of the handling agent for this box wait for an answer."))).toBe(true);
+    expect(kept).toContain("CZ2: not for a box of this service, so taken off and not put on the other sailing.");
+    // The roll keeps its own note: not twice.
+    expect(kept).not.toContain("moved note");
+    expect(kept.some((w) => w.includes("CZ2") && w.includes("chat"))).toBe(true);
+    expect(done.notes).toContain("moved note");
   });
 
   it("is refused before anything moves: a plain user, one that left, the agent's booking waiting, cargo already stuffed, a target that cannot take it", async () => {

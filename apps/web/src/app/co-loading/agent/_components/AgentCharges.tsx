@@ -33,7 +33,7 @@ export function AgentCharges({ charges, isAgent, note }: { charges: readonly Cha
               {c.containerNo === 0 && c.sailing.name && <span className="block text-[12px] text-slate-500">{c.sailing.name}</span>}
               {c.reason && <span className="block">Our answer: {c.reason}</span>}
             </span>
-            <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>
+            {c.amountHidden ? <span className={HINT}>amount: managers only</span> : <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>}
             <span className="flex flex-wrap items-center gap-2">
               <Pill tone={CHARGE_STATUS[c.status].tone}>{chargeStatusText(c)}</Pill>
               <span className="text-[11px] text-slate-500">

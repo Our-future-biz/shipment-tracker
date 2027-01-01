@@ -8,7 +8,7 @@
 // decision, 31 Dec 2026). An amount with no rate is left out and named: a total with gaps says
 // "incomplete". Money that could not be read is not known - never shown as 0.
 
-import type { BoxBookingLine, BoxUtilizationRow, EarningsAmount, EarningsRow, ProfitAtInvoiced, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
+import type { BoxBookingLine, BoxCostBooking, BoxUtilizationRow, EarningsAmount, EarningsRow, ProfitAtInvoiced, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
 import { boxCostsOf, shareCents } from "./coLoadingBoxCosts";
 import { aboard } from "./coLoadingLoadState";
 
@@ -256,9 +256,12 @@ export const onSailing = (e: Pick<SailingEarnings, "totals" | "shortShipped">): 
  * is still to come of one partly invoiced, counts at its estimate. Undefined while no cost has an invoice, or where what is
  * invoiced, or the shipments' money, was not read. The rest - selling, inland, other costs - is as in the estimate's profit.
  */
-export function profitAtInvoiced(e: Pick<SailingEarnings, "moneyKnown" | "totals" | "booked">): ProfitAtInvoiced | undefined {
+export function profitAtInvoiced(e: Pick<SailingEarnings, "moneyKnown" | "totals" | "booked" | "boxCosts">): ProfitAtInvoiced | undefined {
   const costs = e.booked?.read ? e.booked.costs : [];
   if (!e.moneyKnown || !costs.some((c) => c.booked.length > 0)) return undefined;
+  // Of several containers, one the cost is not set for: whether its invoice is among those in is not known, unless a manager
+  // ticked "All invoices are in" (the month-end list keeps such a box as incomplete, lib/coLoadingAccruals).
+  const containerOpen = (c: BoxCostBooking) => e.boxCosts.containers.length > 1 && c.notSet.length > 0 && !(c.invoicesIn && !c.invoicesIn.lapsed);
   // A cost nobody estimated and nothing came for is none of the box's.
   const counted = costs.filter((c) => c.booked.length > 0 || c.comesTo === null || c.comesTo.czk !== 0);
   const invoiced = counted.filter((c) => c.state === "invoiced" && !c.unvalued).length;
@@ -266,7 +269,7 @@ export function profitAtInvoiced(e: Pick<SailingEarnings, "moneyKnown" | "totals
   const cost = values.length === counted.length ? total(values) : null;
   const before = e.totals.beforeBox;
   const profit = cost && { czk: round2(before.czk - cost.czk), eur: before.eur !== null && cost.eur !== null ? round2(before.eur - cost.eur) : null };
-  return { invoiced, costs: counted.length, allIn: invoiced === counted.length && costs.every((c) => c.state !== "not_set"), profit, marginPct: profit && marginOf(profit, e.totals.selling) };
+  return { invoiced, costs: counted.length, allIn: invoiced === counted.length && costs.every((c) => c.state !== "not_set" && !containerOpen(c)), profit, marginPct: profit && marginOf(profit, e.totals.selling) };
 }
 
 /**

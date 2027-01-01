@@ -40,6 +40,15 @@ describe("a charge of the agent's", () => {
     expect((await Promise.all([settle({ status: "accepted" }), settle({ status: "withdrawn" })])).filter(Boolean)).toHaveLength(1);
   });
 
+  it("counts for the box it was sent for while it waits, a shipment's own not", async () => {
+    const w = await world();
+    const { id } = (await w.ask()) as { id: string };
+    await w.ask({ shipmentId: randomUUID(), containerNo: 0 });
+    expect([await repo.waitingOnBox(w.sailing.id, w.companyId), await repo.waitingOnBox(w.sailing.id, randomUUID())]).toEqual([1, 0]);
+    await repo.settle(id, w.companyId, (await repo.get(id, w.companyId))!.updatedAt.toISOString(), { status: "refused", refusedReason: "x" }, w.by);
+    expect(await repo.waitingOnBox(w.sailing.id, w.companyId)).toBe(0);
+  });
+
   it("is sent once by one form, two sends at once too, and again once it was deleted", async () => {
     const w = await world();
     const requestId = randomUUID();

@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
-import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention";
+import { sailingListAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { BELOW_FLOOR_TITLE, belowFloorMark, profitGlance } from "../_lib/earnings";
 import { CutoffCell } from "./CutoffCell";
@@ -180,10 +180,8 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                       {s.vessel}
                     </Link>{" "}
                     <SailingStagePill sailing={s} />
-                    {/* Left behind and still on it, as the board says it (COL-1022). */}
-                    {onTheWater(s) ? <AttentionChips flags={waterAttention(s, today)} /> : <AttentionChips flags={sailingAttention(s, today).filter((f) => ["put-right", "container-over", "rest", "overdue"].includes(f.key))} />}
-                    {/* A box still open past its dates, as the board says it (Council Outlay 18, H8). */}
-                    {stageBehind(s, today) && <AttentionChips flags={sailingAttention(s, today).filter((f) => f.key === "stage")} />}
+                    {/* As the board says them (COL-1022, Council Outlay 18, H8). */}
+                    <AttentionChips flags={sailingListAttention(s, today)} />
                     {!!s.agentBookings && (
                       <Link href={`${sailingHref(s)}?tab=box`} onClick={(e) => e.stopPropagation()} className={`${LINK} block w-fit text-[12px] font-semibold`}>
                         {s.agentBookings === 1 ? "1 agent booking waits" : `${s.agentBookings} agent bookings wait`}

@@ -51,6 +51,11 @@ describe("a shipment made from a quote that names its sailing", () => {
     expect(now!.updatedAt).toEqual(s.updatedAt);
     const [line] = await db.select().from(shipmentCommentTable).where(eq(shipmentCommentTable.shipmentId, s.id));
     expect(line).toMatchObject({ companyId, mentionedUserIds: [EVA.id] });
+    // Put on a sailing by hand since: the remark is answered and goes, without moving its last change.
+    const next = await newSailing({ vessel: "WEEK 6" });
+    expect(await repo.link(next.id, [s.id], companyId, { id: EVA.id, name: "Eva" }, () => "")).toBe("linked");
+    const [after] = await db.select().from(shipmentTable).where(eq(shipmentTable.id, s.id));
+    expect([after!.quotedSailingNote, after!.updatedAt]).toEqual(["", s.updatedAt]);
   });
 
   it("does not reach another company's sailing", async () => {

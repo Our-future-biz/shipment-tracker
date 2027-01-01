@@ -1,7 +1,7 @@
 // The Co-Loading sailings' repository, its first part: the shipments of a box, their cargo and their parties. Reads only.
 // Used through coLoadingSailing.repository.
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
@@ -12,6 +12,7 @@ import { shipmentTable } from "../schemas/shipment.schema";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import type { MeasuredFigures } from "../interfaces/interfaces";
 import { type BoxShipment } from "../lib/boxUtilization";
+import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { coLoadingAgentCargoTable as agentCargo } from "../schemas/coLoadingAgentCargo.schema";
 import type { ShipmentParties } from "../lib/coLoadingScreening";
 import type { DepartureLinkRow, LinkedCargo } from "./coLoadingSailingShared";
@@ -113,6 +114,18 @@ export class CoLoadingSailingCargo {
     return row?.sailing ?? null;
   }
 
+  /** The sailing a shipment was last taken off - by hand, moved on or cancelled - whatever became of that sailing; null when it never was. */
+  async lastOffOf(shipmentId: string, companyId: string): Promise<{ vessel: string; voyage: string; removedReason: string } | null> {
+    const [row] = await db
+      .select({ vessel: sailings.vessel, voyage: sailings.voyage, removedReason: links.removedReason })
+      .from(links)
+      .innerJoin(sailings, eq(sailings.id, links.sailingId))
+      .where(and(eq(links.companyId, companyId), eq(sailings.companyId, companyId), eq(links.shipmentId, shipmentId), isNotNull(links.deletedAt)))
+      .orderBy(desc(links.deletedAt))
+      .limit(1);
+    return row ?? null;
+  }
+
   /** Whether the shipment did not go in the box of the sailing it is on: marked Short-shipped there. */
   async isShortShipped(shipmentId: string, companyId: string): Promise<boolean> {
     const [row] = await db
@@ -157,14 +170,14 @@ export class CoLoadingSailingCargo {
     return (await this.boxShipmentsOf([sailingId], companyId)).get(sailingId) ?? [];
   }
 
-  /** The shipments loaded in part on another live sailing whose rest was said to come on this one (Council Outlay 19, W4). */
+  /** The shipments loaded in part on another live sailing whose rest was said to come on this one (Council Outlay 19, W4); of a cancelled one nothing comes. */
   async restsSaidFor(sailingId: string, companyId: string): Promise<{ shipmentId: string; jobNumber: string; loadedColli: number | null; fromSailingId: string; vessel: string; voyage: string }[]> {
     return db
       .select({ shipmentId: shipmentTable.id, jobNumber: shipmentTable.jobNumber, loadedColli: links.loadedColli, fromSailingId: sailings.id, vessel: sailings.vessel, voyage: sailings.voyage })
       .from(links)
       .innerJoin(shipmentTable, and(eq(shipmentTable.id, links.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
       .innerJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
-      .where(and(eq(links.companyId, companyId), eq(links.restSailingId, sailingId), eq(links.restDecision, "sailing"), eq(links.loadState, "loaded"), isNull(links.deletedAt)))
+      .where(and(eq(links.companyId, companyId), eq(links.restSailingId, sailingId), eq(links.restDecision, "sailing"), eq(links.loadState, "loaded"), isNull(links.deletedAt), ne(shipmentTable.status, CANCELLED_STATUS)))
       .orderBy(asc(shipmentTable.jobNumber));
   }
 
@@ -399,6 +412,7 @@ export class CoLoadingSailingCargo {
         actualDeparture: shipmentTable.actualDeparture,
         pol: shipmentTable.pol,
         pod: shipmentTable.pod,
+        loadState: links.loadState,
         personInCharge: shipmentTable.personInCharge,
         holidayCover: shipmentTable.holidayCover,
       })

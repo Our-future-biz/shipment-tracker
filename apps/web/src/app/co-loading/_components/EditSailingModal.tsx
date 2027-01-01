@@ -202,9 +202,9 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
     }
   };
 
-  // An emptied day takes its hour with it.
-  const setCutoff = (day: string) => setForm((f) => ({ ...f, cutoffDate: day, cutoffTime: day ? f.cutoffTime : "" }));
-  const setDocs = (day: string) => setForm((f) => ({ ...f, docsCutoffDate: day, docsCutoffTime: day ? f.docsCutoffTime : "" }));
+  // An emptied day takes its hour with it; one being typed anew does not.
+  const setCutoff = (day: string, part: boolean) => setForm((f) => ({ ...f, cutoffDate: day, cutoffTime: day || part ? f.cutoffTime : "" }));
+  const setDocs = (day: string, part: boolean) => setForm((f) => ({ ...f, docsCutoffDate: day, docsCutoffTime: day || part ? f.docsCutoffTime : "" }));
   const field = (label: string, input: React.ReactNode, hint?: React.ReactNode, tone: "hint" | "amber" | "red" = "hint") => (
     <label className="flex flex-col gap-1.5">
       <span className={LABEL_TEXT}>{label}</span>
@@ -292,13 +292,13 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
           )}
           {field(
             "Cargo in by (cut-off)",
-            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day) => { setCutoff(day); touched(); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day, part) => { setCutoff(day, part); touched(); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
             cutoffProblem ?? <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="Into the hub. Without an hour, the whole day counts. Empty for none." />,
             cutoffProblem ? "red" : "hint",
           )}
           {field(
             "Documents by",
-            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day) => { setDocs(day); touched(); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
+            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day, part) => { setDocs(day, part); touched(); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
             docsWrongOrder ? "The documents cut-off cannot be after the departure date." : (docsProblem ?? "When the shipping documents must be in. Empty for none."),
             docsWrongOrder || docsProblem ? "red" : "hint",
           )}

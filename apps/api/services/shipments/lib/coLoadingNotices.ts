@@ -35,6 +35,8 @@ export interface NoticeLink {
   loadStateAt?: Date | null;
   shortReason?: string;
   shortNote?: string;
+  /** How many of its colli went in the box, of one loaded in part; null or left out when all did. */
+  loadedColli?: number | null;
   /** The shipment's own ETA, and its ATA once it has arrived. */
   estimatedArrival?: string | null;
   actualArrival?: string | null;
@@ -55,6 +57,8 @@ export interface NoticeLink {
 export interface SailingNow {
   name: string;
   since: Date;
+  /** Linked there by hand with its booking to confirm, not moved there: its customer learns of it from that confirmation. */
+  booked?: true;
 }
 
 /** A link that tells where a shipment stands: its live one, or one it was moved on from. */
@@ -67,6 +71,8 @@ export interface StandingLink {
   movedToSailingId: string | null;
   vessel: string;
   voyage: string;
+  /** Its booking is to be confirmed to the customer (NoticeLink.toConfirm). */
+  toConfirm?: boolean;
 }
 
 /**
@@ -79,7 +85,8 @@ export function sailingsNowOf(links: readonly StandingLink[]): Map<string, Saili
   const out = new Map<string, SailingNow>();
   for (const live of links.filter((l) => l.removedAt === null)) {
     const last = lastMoveOf(byShipment.get(live.shipmentId)!);
-    out.set(live.shipmentId, { name: [live.vessel, live.voyage].filter(Boolean).join(" "), since: last?.movedToSailingId === live.sailingId ? last.removedAt! : live.linkedAt });
+    const moved = last?.movedToSailingId === live.sailingId;
+    out.set(live.shipmentId, { name: [live.vessel, live.voyage].filter(Boolean).join(" "), since: moved ? last!.removedAt! : live.linkedAt, ...(!moved && live.toConfirm ? { booked: true as const } : {}) });
   }
   return out;
 }
@@ -163,8 +170,8 @@ export function sailedRows(links: readonly NoticeLink[], notices: readonly ToldN
  *
  * One moved on again since (`onNow`) is listed with the sailing it is on now, and is to be told again:
  * a customer told of the first move does not know of the second. Told on either sailing's list, they are
- * told on both: they know where the cargo is now. One whose sailing was cancelled is told once of that; the sailing it is
- * put on later has its own booking to confirm. The first notice since then, not the latest: a move is
+ * told on both: they know where the cargo is now. One whose sailing was cancelled is told once of that, and so is one taken
+ * off the sailing it was moved to; the sailing it is put on later has its own booking to confirm. The first notice since then, not the latest: a move is
  * recorded as told once (record).
  */
 export function rolledRows(links: readonly NoticeLink[], notices: readonly ToldNotice[], cancelledStatus: string): NoticeRow[] {
@@ -187,7 +194,7 @@ export function rolledRows(links: readonly NoticeLink[], notices: readonly ToldN
       reason: l.removedNote,
       movedAt: movedAt(l).toISOString(),
       ...(l.removedReason === "cancelled" ? { sailingCancelled: true as const } : {}),
-      told: toldSince(notices, l.shipmentId, l.removedReason === "cancelled" ? l.removedAt! : movedAt(l), "first"),
+      told: toldSince(notices, l.shipmentId, l.removedReason === "cancelled" || l.onNow?.booked ? l.removedAt! : movedAt(l), "first"),
     }));
 }
 
@@ -220,6 +227,8 @@ export interface SailingDates {
   departureDate: string | null;
   hasSailed: boolean;
   changes: readonly DepartureChange[];
+  /** The ETA a message for this sailing gives a shipment newly on it: its Master Job's, else the one worked out from the transit days; null or left out when neither is known. */
+  eta?: string | null;
   /** Its cut-off has passed: a booking not confirmed by then is no longer waited for. Left out: it has not. */
   cutoffPassed?: boolean;
 }
@@ -230,13 +239,17 @@ export function departureAt(dates: Pick<SailingDates, "departureDate" | "changes
   return (next ? next.from : dates.departureDate) || null;
 }
 
+/** The messages that give the sailing's ETA, not the shipment's own: that one may still be the old sailing's (web customerMessages messageArrival). */
+const BY_SAILING_ETA: readonly string[] = ["booking_confirmed", "rolled", "dates_changed"];
+
 const slipped = (told: string | null | undefined, now: string | null | undefined): boolean =>
   !!told && !!now && Math.abs(Date.parse(`${now}T00:00:00Z`) - Date.parse(`${told}T00:00:00Z`)) >= SLIP_DAYS * 86_400_000;
 
 /**
  * The shipments on the sailing whose customer was told a date that has moved by SLIP_DAYS or more since (Council Outlay 19,
  * S2), measured from the last time they were told, so small moves add up. The departure as the sailing's record of changes
- * keeps it; the ETA as the notice and the shipment hold it, until the shipment has arrived. Only a customer told since the shipment was linked: nobody else
+ * keeps it; the ETA as the notice and the shipment hold it, until the shipment has arrived - but where the sailing's own ETA
+ * was told, and still stands, a shipment that holds another is no news; and with a moved departure the sailing's new one is given. Only a customer told since the shipment was linked: nobody else
  * knows this sailing's dates. Left out: cancelled and Short-shipped ones, and - once it has sailed - a Loaded one whose
  * customer is still to be told that: "sailed" tells the day. One told of its last change stays listed as told.
  */
@@ -250,8 +263,11 @@ export function datesChangedRows(links: readonly NoticeLink[], notices: readonly
     if (!last) continue;
     const was = departureAt(dates, last.toldAt);
     const moved: MovedDate[] = [];
-    if (!l.actualArrival && slipped(was, dates.departureDate)) moved.push({ what: "Departure", told: was!, now: dates.departureDate! });
-    if (!l.actualArrival && slipped(last.etaPod, l.estimatedArrival)) moved.push({ what: "ETA", told: last.etaPod!, now: l.estimatedArrival! });
+    const leaves = !l.actualArrival && slipped(was, dates.departureDate);
+    if (leaves) moved.push({ what: "Departure", told: was!, now: dates.departureDate! });
+    const eta = (leaves ? dates.eta : null) ?? l.estimatedArrival;
+    const stands = !leaves && !!dates.eta && !!last.etaPod && BY_SAILING_ETA.includes(last.kind ?? "") && !slipped(last.etaPod, dates.eta);
+    if (!l.actualArrival && !stands && slipped(last.etaPod, eta)) moved.push({ what: "ETA", told: last.etaPod!, now: eta! });
     const row = { shipmentId: l.shipmentId, jobNumber: l.jobNumber, customer: l.customer, ...(lastChange ? { movedAt: lastChange.changedAt.toISOString() } : {}) };
     if (moved.length > 0) {
       if (dates.hasSailed && (l.loadState ?? "loaded") === "loaded" && !own.some((n) => n.kind === "sailed")) continue;

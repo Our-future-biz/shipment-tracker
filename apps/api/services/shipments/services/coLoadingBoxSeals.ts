@@ -1,5 +1,6 @@
 import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
 import { boxLacks, hasContainers } from "../lib/coLoadingAgentBox";
+import { stillSent } from "../lib/masterJobFilings";
 import { FULL_LOAD } from "../lib/masterJobSync";
 import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
@@ -8,6 +9,8 @@ import { masterJobFilingRepository } from "../repositories/masterJobFiling.repos
 import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
+import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
+import { countedHouses } from "./masterJobBoxFollow";
 
 /** Whether the service's boxes need a container number and a seal before they depart: its handling agent fills them, and they are containers (Council Outlay 18, D12). */
 export const needsSeals = (service: { direction: string; mode: string; handlingAgentId: string | null }): boolean => !!service.handlingAgentId && agentRunsBoxes(service) && hasContainers(service.mode);
@@ -35,14 +38,23 @@ const ownBox = (service: Parameters<typeof needsSeals>[0]): boolean => hasContai
 export const needsVgm = (service: { direction: string; mode: string }): boolean => (service.direction ?? "").trim().toLowerCase() === "export" && hasContainers(service.mode);
 
 /**
- * Whether the VGM of the sailing's box is on record on its Master Job: marked as sent there, or a weight on every
- * container of its plan, as many as the sailing has. False while the sailing has no Master Job.
+ * Whether the VGM of the sailing's box is on record: marked as sent on its Master Job - for the vessel and the shipments in it
+ * now, as that page judges it - or a weight on every container of its plan, or marked as sent in our own warehouse on every
+ * box made from it, as many as the sailing has. False while the sailing has no Master Job.
  */
 export async function vgmOnRecord(masterJobId: string | null, companyId: string, boxes: number): Promise<boolean> {
   if (!masterJobId) return false;
-  if ((await masterJobFilingRepository.list(companyId, [masterJobId])).some((f) => f.filing === "vgmClosing")) return true;
+  const sent = await masterJobFilingRepository.list(companyId, [masterJobId]);
+  if (sent.some((f) => f.filing === "vgmClosing")) {
+    const [masterJob, houses] = await Promise.all([masterJobRepository.getByIdForCompany(masterJobId, companyId), countedHouses(masterJobId, companyId)]);
+    if (masterJob && stillSent("vgmClosing", masterJob, houses, sent)) return true;
+  }
+  const many = Math.max(1, boxes);
   const planned = await masterJobPlannedContainerRepository.list(masterJobId, companyId);
-  return planned.length >= Math.max(1, boxes) && planned.every((c) => c.vgmKg !== null);
+  if (planned.length >= many && planned.every((c) => c.vgmKg !== null)) return true;
+  // The warehouse marks it on its own box. Not answering, it says nothing: the manager is asked why then, never stopped by it.
+  const own = (await warehouseVgmOf(masterJobId)).boxes;
+  return own.length >= many && own.every((b) => b.vgmSent && !b.sentDiffers);
 }
 
 /**

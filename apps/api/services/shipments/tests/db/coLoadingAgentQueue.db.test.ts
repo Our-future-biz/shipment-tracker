@@ -398,7 +398,7 @@ describe("the record between us and the agent", () => {
     expect(await texts(w.agent)).toEqual(["Confirmed A", "Moved here"]);
     expect(await texts(randomUUID())).toEqual([]);
     expect(await texts(null, randomUUID())).toEqual([]);
-    const news = async (agent = w.agent, user: string | null = me) => (await record.newsOf([w.service.id], agent, w.companyId, user, long)).map((n) => n.text).sort();
+    const news = async (agent = w.agent, user: string | null = me) => (await record.newsOf([w.service.id], agent, w.companyId, user, long)).map((n) => n.agentText).sort();
     expect(await news()).toEqual(["A for you", "B for you"]);
     expect(await news(randomUUID())).toEqual([]);
     const ids = (await record.newsOf([w.service.id], w.agent, w.companyId, me, long)).map((n) => n.id);

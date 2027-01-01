@@ -22,6 +22,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: stored.shipment, findByMasterJobId: stored.houses } }));
+vi.mock("../../services/masterJobBoxFollow", () => ({ countedHouses: vi.fn(async () => []) }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: stored.masterJob } }));

@@ -562,6 +562,8 @@ export interface ShipmentFacts {
   actualDeparture: string | null;
   pol: string;
   pod: string;
+  /** Its mark in the box; left out, it counts as in it. */
+  loadState?: string | null;
 }
 
 /** The shipment fields "Copy to linked shipments" writes. */
@@ -615,8 +617,8 @@ export const placeKey = (place: string) => (/\(([A-Za-z]{5})\)\s*$/.exec(place)?
  * A sailing's facts beside one of its shipments. The copy writes the vessel and the voyage once the
  * vessel is named (a week is no vessel) and the departure date as the shipment's ETD - each only
  * where the sailing has it, so nothing on a shipment is ever blanked. Never its Closing Date (factChanges).
- * A shipment in a master job takes these from its master job; a cancelled one, and one that has
- * departed, are left as they are. The ports are compared and never written. `etaPort`: the sailing's ETA worked out from
+ * A shipment in a master job takes these from its master job; a cancelled one, one that has
+ * departed, and a Short-shipped one - it is not in this box - are left as they are. The ports are compared and never written. `etaPort`: the sailing's ETA worked out from
  * its service's transit days (Council Outlay 19, K1), offered where the shipment has none or its ETD moves with it - an
  * ETA beside the right ETD is the carrier's own word, closer than our count of days.
  */
@@ -633,7 +635,9 @@ export function shipmentFactsDiff(sailing: SailingStored, shipment: ShipmentFact
       ? "Cancelled."
       : shipment.actualDeparture
         ? "Has departed already."
-        : null;
+        : shipment.loadState === "short_shipped"
+          ? "Short-shipped: it is not in this box."
+          : null;
   // A skipped shipment still shows what differs: the row says why nothing will be written.
   const fromMasterJob = !!shipment.masterJobId && shipment.status !== cancelledStatus && !shipment.actualDeparture;
   const changes = factChanges(sailing, shipment);

@@ -51,7 +51,7 @@ export function BoxPlanPage() {
           </div>
         ) : (
           <p className={`${CARD} m-0 px-5 py-8 text-center text-[13px] text-slate-700`} role="status">
-            {!found ? "This container was not found." : found.onSailing ? "Nobody has made a loading plan for this box yet. The office makes one on the sailing's Box utilization tab, with Plan this box." : "No cargo of this container is booked on a Co-Loading sailing, so there is no loading plan for it."}
+            {!found ? "This container was not found." : found.severalSailings ? "The cargo of this container is booked on different sailings, and no one of them has most of it: ask the office which sailing this box goes with." : found.onSailing ? "Nobody has made a loading plan for this box yet. The office makes one on the sailing's Box utilization tab, with Plan this box." : "No cargo of this container is booked on a Co-Loading sailing, so there is no loading plan for it."}
           </p>
         )}
       </div>
@@ -127,6 +127,9 @@ function BoxPlan({ container, box }: { container: interfaces.ContainerLoadingPla
         Sailing {saved.linkRef || "with no name"} · container {container.number}
         {container.equipment ? ` (${container.equipment})` : ""} · last saved {formatDateTime(saved.updatedAt)} by {saved.updatedBy}
       </p>
+      {plan.loads.length > 1 && (
+        <p className={`${HINT} m-0`}>The plan is for all {plan.loads.length} containers of the sailing together: find the one with this container&apos;s cargo.</p>
+      )}
       {differs && (
         <p className="m-0 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="alert">
           The cargo of this sailing has changed since the plan was saved. Ask the office before you stuff the box by it.

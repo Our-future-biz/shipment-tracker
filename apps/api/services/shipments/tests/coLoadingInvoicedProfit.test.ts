@@ -53,6 +53,17 @@ describe("the profit at invoiced costs", () => {
     expect(earnings([cost("origin", 0), cost("ocean", 2000)], [line("ocean", 2000)]).atInvoiced).toMatchObject({ allIn: false });
   });
 
+  it("is never all in while one of several containers has no cost set, unless a manager ticked that the invoices are in", () => {
+    // Container 1 is estimated and invoiced in full; nobody said what container 2 costs.
+    const invoices = [line("origin", 1000), line("ocean", 2000), line("destination", 400)];
+    const e = earnings(THREE, invoices, 2);
+    expect(e.atInvoiced).toMatchObject({ invoiced: 3, costs: 3, allIn: false, profit: { eur: 1600 } });
+    expect(countedProfit("s", e)).toBeNull();
+    const ticks = (["origin", "ocean", "destination"] as const).map((kind, i) => ({ kind, invoiced: [{ currency: "EUR", amount: [1000, 2000, 400][i]! }], byName: "Jana Nová", at: "2026-12-01T09:00:00Z" }));
+    const booked = boxBooked(e.boxCosts, { id: "mj", lines: invoices }, [], RATES, ticks);
+    expect(profitAtInvoiced({ ...e, booked })).toMatchObject({ allIn: true });
+  });
+
   it("is not known while an invoice has no exchange rate", () => {
     expect(earnings(THREE, [line("ocean", 2300, "CNY")]).atInvoiced).toMatchObject({ invoiced: 0, profit: null, allIn: false });
   });

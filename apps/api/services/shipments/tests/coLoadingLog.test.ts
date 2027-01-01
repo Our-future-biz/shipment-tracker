@@ -58,7 +58,7 @@ describe("a sailing's history", () => {
 
   it("says how a shipment came on and how it left", () => {
     expect(linkEntries(link()).map((e) => e.text)).toEqual(["CZLCL1 linked"]);
-    expect(linkEntries(link({ linkedNote: "Carrier took it late" }))[0]!.text).toBe("CZLCL1 linked after the sailing was closed for cargo: Carrier took it late");
+    expect(linkEntries(link({ linkedNote: "Carrier took it late" }))[0]!.text).toBe("CZLCL1 linked after the sailing was closed for cargo or past its cut-off: Carrier took it late");
     const moved = linkEntries(link({ removedAt: at("2026-11-22T08:00:00Z"), removedByName: "Petr", removedReason: "moved", removedNote: "Box full", movedTo: "WEEK 52" }));
     expect(moved[1]).toEqual({ at: "2026-11-22T08:00:00.000Z", by: "Petr", kind: "moved", text: "CZLCL1 moved to WEEK 52: Box full" });
     expect(linkEntries(link({ removedAt: at("2026-11-22T08:00:00Z"), removedReason: "shipment_deleted" }))[1]!.text).toBe("CZLCL1 left the sailing: the shipment was deleted");
@@ -78,10 +78,10 @@ describe("a sailing's history", () => {
       change("stage", "Departed", "Closed for cargo", { changedAt: at("2026-11-24T08:00:00Z") }),
     ];
     const late = (iso: string) => sailingHistory({ createdAt: at("2026-11-19T08:00:00Z"), createdByName: "Jan" }, changes, [link({ linkedNote: "Late", linkedAt: at(iso) })]).find((e) => e.kind === "linked")!.text;
-    expect(late("2026-11-21T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo: Late");
+    expect(late("2026-11-21T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo or past its cut-off: Late");
     expect(late("2026-11-23T08:00:00Z")).toBe("CZLCL1 linked after the sailing had left: Late");
     // Set back since: closed for cargo again.
-    expect(late("2026-11-25T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo: Late");
+    expect(late("2026-11-25T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo or past its cut-off: Late");
   });
 
   it("keeps the rows of one save in one order, however they are read: the stage first", () => {

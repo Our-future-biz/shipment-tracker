@@ -294,7 +294,7 @@ export function CoLoadingSailingPage() {
       {/* ── Tab content ── */}
       <div className="px-4 md:px-6 pt-4 pb-8">
         {cancelled ? (
-          <CancelledSailing sailing={cancelled} />
+          <CancelledSailing sailing={cancelled} isManager={isManager} />
         ) : sailing && tab === "shipments" ? (
           // Wait for the service: its Service Name says which shipments go in the box, and a closed
           // one takes nothing new.

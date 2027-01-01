@@ -60,7 +60,7 @@ export function CopyToShipmentsModal({
       onClose={copying ? () => undefined : onClose}
       size="large"
       title={`Copy ${sailingName} to its shipments`}
-      subtitle="The vessel, the voyage, the departure as ETD, the cut-off as Closing Date and the ETA worked out from the days at sea. Nothing is written until you press Copy."
+      subtitle="The vessel, the voyage, the departure as ETD and the ETA worked out from the days at sea. Nothing is written until you press Copy."
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} disabled={copying}>

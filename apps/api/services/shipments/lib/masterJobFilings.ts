@@ -112,6 +112,12 @@ function staleWords(sent: SentFiling, mj: FilingMasterJob, houses: readonly Fili
   return [added.length > 0 && `${listed(added)} came into the box after it was sent`, gone.length > 0 && `${goneWords} ${gone.length === 1 ? "is" : "are"} no longer in the box it was sent for`].filter(Boolean).join("; ");
 }
 
+/** Whether a filing is marked as sent and holds for the box as it is: what masterJobFilings shows as "sent", not "again". */
+export function stillSent(filing: FilingKey, mj: FilingMasterJob, houses: readonly FilingHouse[], sent: readonly SentFiling[]): boolean {
+  const mark = sent.find((f) => f.filing === filing);
+  return !!mark && (!!(mj.actualDeparture || mj.actualArrival) || staleWords(mark, mj, houses, () => "") === "");
+}
+
 const minutesOf = (time: string): number | null => (/^\d{2}:\d{2}$/.test(time) ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null);
 function sentLate({ createdAt, dueDate, dueTime }: SentFiling): boolean {
   if (!dueDate) return false;

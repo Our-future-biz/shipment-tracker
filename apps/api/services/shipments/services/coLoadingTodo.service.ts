@@ -6,6 +6,7 @@ import { DONE_SHOWN, toPutRight } from "../lib/coLoadingTodo";
 import { userNameOf } from "../lib/userName";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingTodoRepository as repo } from "../repositories/coLoadingTodo.repository";
+import { forgetBoard } from "./coLoadingBoardKept";
 
 type Actor = { userID: string; companyID: string };
 
@@ -18,6 +19,7 @@ class CoLoadingTodoService {
     if (texts.length === 0 || !isUuid(sailingId)) return;
     try {
       await repo.add(sailingId, actor.companyID, texts, { id: actor.userID, name: await userNameOf(actor.userID).catch(() => "") });
+      forgetBoard(actor.companyID);
     } catch (err) {
       log.warn(err, "Co-Loading: what is to be put right by hand could not be kept on the sailing", { sailingId, notes: texts.length });
     }
@@ -38,6 +40,7 @@ class CoLoadingTodoService {
     await this.sailing(sailingId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     if (!isUuid(todoId) || !(await repo.setDone(todoId, sailingId, actor.companyID, done, by))) throw APIError.notFound("This is no longer on the sailing's list: read it again.");
+    forgetBoard(actor.companyID);
     return this.list(sailingId, actor.companyID);
   }
 

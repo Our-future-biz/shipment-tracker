@@ -274,6 +274,13 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   return flags;
 }
 
+/** What a row of the service's list of sailings has no column for: its fill, its cut-off and its agent's bookings stand in the row themselves. */
+const IN_LIST: ReadonlySet<string> = new Set(["stage", "screening-hit", "screening-unread", "put-right", "container-over", "rest", "overdue", "told"]);
+
+/** A sailing's marks in its service's list, as the board says them (Council Outlay 19, T1): the ones its row does not show otherwise, and cargo not in the hub. */
+export const sailingListAttention = (s: AttentionSailing, today: string): AttentionFlag[] =>
+  onTheWater(s) ? waterAttention(s, today) : sailingAttention(s, today).filter((f) => IN_LIST.has(f.key) || (f.key === "cutoff" && f.missing));
+
 /**
  * The marks in a sailing's own page header (Council Outlay 14, A7), from what the page reads: the
  * sailing - which brings the board's own counts of its customers still to tell and its short-shipped

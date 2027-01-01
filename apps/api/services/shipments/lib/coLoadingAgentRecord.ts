@@ -1,5 +1,7 @@
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import type { AgentHoldReason, ShortReason } from "../interfaces/interfaces";
 import { SAILING_STAGE_LABEL, isSailingStage } from "./coLoadingSailing";
+import { canManageServices } from "./coLoadingService";
 
 // What we and a handling agent tell each other (Council Outlay 18, step 4): the one record of who did what, read by both
 // sides (schemas/coLoadingAgentAct), our note to the agent, why its cargo waits, and why cargo was left behind. Pure.
@@ -12,9 +14,17 @@ export const ACT_KINDS = [
   "confirmed", "taken_back", "answered", "accepted", "note", "stage", "dates", "reminded", "shown",
 ] as const;
 export type ActKind = (typeof ACT_KINDS)[number];
+/** What our answer to something the agent asked is kept as. */
+export const ANSWERED: ActKind = "answered";
 
 /** Of the agent's acts, those the bell says elsewhere already, as what waits for us: kept in the record only. */
 export const NOT_IN_BELL: readonly ActKind[] = ["booked", "proposed", "change", "charge", "file"];
+
+/** Who of us reads the agent's own pages without the amounts of its charges for the box: box costs are for managers, as on the sailing. */
+export const boxMoneyHidden = (role: string): boolean => role !== AGENT_ROLE && !canManageServices(role);
+/** An act as the agent reads it. Our answer to its charge for the box (ANSWERED, of no shipment) names the amount: our own people who may not read it get our words, which do not. */
+export const agentWords = (a: { did: string; shipmentIds: readonly string[]; text: string; agentText: string }, reader?: { role: string }): string =>
+  reader && boxMoneyHidden(reader.role) && a.did === ANSWERED && a.shipmentIds.length === 0 ? a.text : a.agentText;
 
 /** How long our acts stay in the agent's news, unless they are taken off. */
 export const NEWS_SHOWN_DAYS = 30;

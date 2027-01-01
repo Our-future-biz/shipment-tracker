@@ -75,6 +75,23 @@ describe("the other messages", () => {
   });
 });
 
+describe("a moved departure and a part load", () => {
+  it("give the new ETA with the new ETD, not the one the shipment still holds", () => {
+    const held = { estimatedArrival: "2027-02-10" };
+    expect(messageArrival("dates_changed", shipment(1, { ...held, departureMoved: true }), sailing()).eta).toBe("2027-02-20");
+    // Only the ETA moved: the shipment's own is the news.
+    expect(messageArrival("dates_changed", shipment(1, held), sailing()).eta).toBe("2027-02-10");
+    expect(messageRemarks("dates_changed", [shipment(1, { ...held, departureMoved: true })], [sailing()]).join(" ")).toContain("CZ1 (10.02.2027)");
+  });
+
+  it("say how many colli sailed of a shipment loaded in part, without the weight of all of it", () => {
+    const part = shipment(1, { loadedColli: 3 });
+    expect(messageOf("sailed", only(part), [sailing()], "en", "Eva").message).toContain("Cargo: 3 of 4 colli\n");
+    expect(messageOf("sailed", only(part, shipment(2)), [sailing()], "cs", "Eva").message).toContain("- CZ1: 3 z 4 ks\n- CZ2: 4 ks, 1 500 kg");
+    expect(messageRemarks("sailed", [part, shipment(2)], [sailing()])).toEqual(["CZ1: only 3 of 4 colli were loaded, and the message gives that many. Add when the rest follows, if it is known."]);
+  });
+});
+
 describe("the recording of a written message", () => {
   it("says who was told and the ETA it gave, not one taken out of the text", () => {
     const g = only(shipment(1), shipment(2, { recipient: { party: "consignee", id: "alfa", name: "Alfa s.r.o.", language: "cs" } }));
@@ -93,13 +110,21 @@ describe("what to look at first", () => {
 });
 
 describe("a cancelled sailing with no other yet (Council Outlay 19, K14)", () => {
-  const waits = { sailingId: null, estimatedArrival: "2027-01-30" };
+  const waits = { sailingId: null, estimatedArrival: "2027-01-30", sailingCancelled: true as const };
   it("says it was cancelled and that the new one follows, with no date and no reason", () => {
     const { subject, message } = messageOf("rolled", only(shipment(1, waits)), [sailing()], "en", "Eva");
     expect(subject).toBe("CZ1 · sailing cancelled");
     expect(message).toContain("the planned sailing of your shipment CZ1 has been cancelled. We will let you know the new sailing.");
     expect(message).not.toMatch(/\d\d\.\d\d\.2027|moved to a later sailing/);
     expect(messageOf("rolled", only(shipment(1, waits), shipment(2, waits)), [sailing()], "cs", "Eva").message).toContain("plánovaný odjezd Vašich zásilek byl zrušen");
+  });
+
+  it("says no sailing was cancelled when the shipment was only taken off the one it was moved to", () => {
+    const off = { ...waits, sailingCancelled: undefined };
+    const one = messageOf("rolled", only(shipment(1, off)), [sailing()], "en", "Eva");
+    expect(one.subject).toBe("CZ1 · change of sailing");
+    expect(one.message).toContain("your shipment CZ1 will not go on the planned sailing. We will let you know the new sailing.");
+    for (const group of [only(shipment(1, off), shipment(2, waits)), only(shipment(1, off), shipment(2))]) expect(messageOf("rolled", group, [sailing()], "cs", "Eva").message).not.toMatch(/zrušen|30\.01\.2027/);
   });
 
   it("gives the new sailing of those that have one", () => {

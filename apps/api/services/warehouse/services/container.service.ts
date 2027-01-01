@@ -75,6 +75,7 @@ import {
   officeSeals,
   papersSealOf,
   sailingIssues,
+  sailingOfMost,
   sealDiffers,
   sealsUnderOldNumbers,
   sealUnderOtherNumber,
@@ -629,7 +630,7 @@ class ContainerService {
 
   /**
    * The loading plan of the box: the one saved last on the Co-Loading sailing its houses are booked on (Council Outlay 19, W7).
-   * Read only, for the floor too. When the sailing or the planner cannot be read, that is said, not taken for "no plan".
+   * With its houses on several sailings it is the one most are on; with no such one, none is shown and that is said. Read only, for the floor too. When the sailing or the planner cannot be read, that is said, not taken for "no plan".
    */
   async loadingPlan(id: string, companyId: string): Promise<ContainerLoadingPlan> {
     const c = isUuid(id) ? await containerRepository.findById(id, companyId) : null;
@@ -639,11 +640,12 @@ class ContainerService {
     const shipmentIds = movements.filter((m) => !m.deletedAt).map((m) => m.shipmentId).filter((x): x is string => !!x);
     const sailings = await sailingsFor(shipmentIds);
     if (!sailings) throw APIError.unavailable("The sailing of this container could not be read just now. Try again in a moment.");
-    const sailingIds = [...new Set([...sailings.values()].map((s) => s.sailingId))];
-    const about = { containerId: c.id, number: c.number, equipment: c.equipment, onSailing: sailingIds.length > 0 };
-    if (sailingIds.length === 0) return { ...about, box: null };
+    // The sailing most of its houses are on, as the box itself is judged (containerSeam sailingIssues): one rolled on and still here brings no other sailing's plan.
+    const sailingId = sailingOfMost([...sailings.values()].map((s) => s.sailingId));
+    const about = { containerId: c.id, number: c.number, equipment: c.equipment, onSailing: sailings.size > 0, ...(sailings.size > 0 && !sailingId ? { severalSailings: true as const } : {}) };
+    if (!sailingId) return { ...about, box: null };
     try {
-      return { ...about, box: (await loadingPlanner._internalSailingBoxPlan({ sailingIds: sailingIds.slice(0, 50) })).box };
+      return { ...about, box: (await loadingPlanner._internalSailingBoxPlan({ sailingIds: [sailingId] })).box };
     } catch (err) {
       log.warn(err, "the loading plan of a container could not be read from the Loading Planner", { containerId: c.id });
       throw APIError.unavailable("The loading plan could not be read just now. Try again in a moment.");

@@ -107,7 +107,7 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     const all = await repo.listByService(serviceId, companyId);
     const counted = await this.maybeBlank(all, companyId);
     const rows = fillerSailings(all, today(), (r) => counted.get(r.id) ?? 0);
-    const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
+    const [cargo, planningPct, waiting] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), repo.waitingCustomersOf(service.serviceName, companyId)]);
     const shipments = [...cargo.values()].flat();
     const customerOf = new Map(shipments.map((s) => [s.id, s.customerId]));
     const { names, companies, owners } = await this.namesNow([...customerOf.values()], shipments.flatMap((s) => (s.customerId ? [] : [s.customer])), companyId);
@@ -116,6 +116,7 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
       today(),
       names,
       companies,
+      waiting,
     );
     // A company only a name typed by hand led to was not asked for by its id: who looks after it is read now.
     const [calls, more] = await Promise.all([fillerCallRepo.latestOf(serviceId, companyId), this.namesNow(fillers.customers.flatMap((c) => (c.customerId && !owners.has(c.customerId) ? [c.customerId] : [])), [], companyId)]);
@@ -417,9 +418,10 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     return after?.costs.find((c) => c.kind === kind) ?? cost;
   }
 
-  /** The record of the box costs' changes, the last one first. */
+  /** The record of the box costs' changes, the last one first. Of a cancelled sailing too: what was set on it stays readable there. */
   async boxCostChanges(id: string, companyId: string): Promise<BoxCostChange[]> {
-    const sailing = await this.get(id, companyId);
+    const sailing = await repo.getKept(id, companyId);
+    if (!sailing) throw APIError.notFound("Sailing not found");
     return (await boxCostRepo.changes(sailing.id, companyId)).map((c) => ({
       id: c.id,
       containerNo: c.containerNo,

@@ -6,7 +6,7 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { bellRead } from "@/lib/bellRead";
 import { isUuid } from "@/lib/uuid";
 import { useBellBeat } from "./useBellBeat";
-import { AGENT_BOOKINGS_WAITING_KEY, AGENT_WORK_KEY, BOARD_KEY, LIST_KEY, PAGE_REFRESH_MS, afterServiceRefused, refreshFailed, invalidateCoLoadingScreening } from "./coLoadingKeys";
+import { AGENT_BOOKINGS_WAITING_KEY, AGENT_WORK_KEY, BOARD_KEY, LIST_KEY, PAGE_REFRESH_MS, TO_LOOK_AT_KEY, afterServiceRefused, refreshFailed, invalidateCoLoadingScreening } from "./coLoadingKeys";
 import type { CoLoadingSailingNew } from "./useCoLoadingSailing";
 export * from "./coLoadingKeys";
 export * from "./useCoLoadingSailing";
@@ -256,8 +256,6 @@ export function useWaitingShipments(serviceName: string, serviceMode: string, se
   // A failed first read is said (isLoadingError); a failed refresh keeps the list as last read.
   return { waiting: query.data?.data ?? [], total: query.data?.pagination.total ?? 0, isLoading: query.isLoading, isError: query.isLoadingError, error: query.error };
 }
-
-const TO_LOOK_AT_KEY = [...LIST_KEY, "to-look-at"];
 
 /** The bell: the sailings with a red mark. Nobody marks them as read, so it is read again as the sailings are (every two minutes). */
 export function useSailingsToLookAt() {

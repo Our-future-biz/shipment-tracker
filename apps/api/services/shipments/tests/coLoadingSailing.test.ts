@@ -410,6 +410,9 @@ describe("a sailing's facts beside one of its shipments (Council Outlay 14, A3)"
     expect(shipmentFactsDiff(named, job({ masterJobId: "m1" }), CANCELLED).fromMasterJob).toBe(true);
     expect(shipmentFactsDiff(named, job({ masterJobId: "m1", actualDeparture: "2026-12-10" }), CANCELLED)).not.toHaveProperty("fromMasterJob");
     expect(shipmentFactsDiff(named, job({ status: CANCELLED }), CANCELLED).skipped).toBe("Cancelled.");
+    // Left behind, it is not in this box: "The sailing moved" and the copy write nothing to it.
+    expect(shipmentFactsDiff(named, job({ loadState: "short_shipped" }), CANCELLED).skipped).toBe("Short-shipped: it is not in this box.");
+    expect(shipmentFactsDiff(named, job({ loadState: "loaded" }), CANCELLED).skipped).toBeNull();
     expect(shipmentFactsDiff(named, job({ actualDeparture: "2026-12-10" }), CANCELLED).skipped).toBe("Has departed already.");
   });
 

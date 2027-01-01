@@ -8,7 +8,8 @@ interface CutoffInputProps {
   day: string | null | undefined;
   /** "HH:MM"; "" for the whole day. */
   time: string;
-  onDay: (day: string) => void;
+  /** `part`: the day is typed in part, so its hour stays for the day to come. */
+  onDay: (day: string, part: boolean) => void;
   onTime: (time: string) => void;
   half: boolean;
   onHalf: (half: boolean) => void;

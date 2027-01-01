@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => {
   const answered = vi.fn();
   return {
-  charge: { get: vi.fn(), settle: vi.fn(), ask: vi.fn(), list: vi.fn(), notOnJob: vi.fn() },
+  charge: { get: vi.fn(), settle: vi.fn(), ask: vi.fn(), list: vi.fn(), notOnJob: vi.fn(), moneyBookings: vi.fn(async () => ({ rows: [], more: false })) },
   boxCosts: { list: vi.fn(), listOf: vi.fn(), save: vi.fn() },
   sailings: { get: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn() },
-  portal: { bookingAgent: vi.fn(), found: vi.fn() },
+  portal: { bookingAgent: vi.fn(), found: vi.fn(), agentOf: vi.fn(async () => "agent"), servicesOf: vi.fn(async () => [{ id: "lane" }]) },
   record: { add: vi.fn(), answered, answer: async (settle: (tx: object) => Promise<void>, ...of: unknown[]) => { await settle({}); await answered({}, ...of); } },
   shipment: { getById: vi.fn() },
   push: { deliverShipmentPushes: vi.fn(), oweAgentCost: vi.fn() },
@@ -83,6 +83,14 @@ describe("the agent charges us", () => {
     m.charge.ask.mockResolvedValue({ earlier: { ...earlier, status: "withdrawn" } });
     await expect(send()).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(send({}, "not an id")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("for the box is a box cost: its amount is the agent's own and our managers' to read, nobody else's (Council Outlay 19, F12)", async () => {
+    m.charge.list.mockResolvedValue([{}, { id: "box", ...box }].map((more) => row({ createdAt: new Date(AT), ...more })));
+    const read = async (who: typeof boss) => (await service.money(who, "agent")).charges.map((c) => [c.amount, c.currency, c.amountHidden ?? false]);
+    expect(await read(clerk)).toEqual([[60, "USD", false], [0, "", true]]);
+    expect(await read(boss)).toEqual([[60, "USD", false], [60, "USD", false]]);
+    expect(await read(wang)).toEqual(await read(boss));
   });
 
   it("takes back its own only", async () => {

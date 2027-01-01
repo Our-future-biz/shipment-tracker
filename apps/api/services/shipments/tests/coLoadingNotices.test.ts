@@ -95,6 +95,11 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     expect(sailingsNowOf([c, a, b])).toEqual(new Map([["1", { name: "WEEK C", since: b.removedAt }]]));
     // Taken off by hand and linked by hand to another sailing than its last move went to: since that link.
     expect(sailingsNowOf([a, c]).get("1")!.since).toEqual(c.linkedAt);
+    // By hand, with its booking to confirm: the customer learns of that one from the confirmation, and is not to be told of the old move again.
+    expect(sailingsNowOf([a, { ...c, toConfirm: true }]).get("1")!.booked).toBe(true);
+    expect(sailingsNowOf([a, b, { ...c, toConfirm: true }]).get("1")!.booked).toBeUndefined();
+    const onNow = sailingsNowOf([a, { ...c, toConfirm: true }]).get("1")!;
+    expect(rolledRows([link("1", { removedAt: a.removedAt, removedReason: "moved", movedTo: "WEEK B", onNow })], [told("1", "2026-11-21T09:00:00Z")], CANCELLED)[0]!.told).not.toBeNull();
     // Moved, then on none.
     expect(sailingsNowOf([a]).size).toBe(0);
     expect(sameThingSince("rolled", [a, b, c])).toEqual(b.removedAt);
@@ -177,6 +182,21 @@ describe("whose dates have moved (Council Outlay 19, S2)", () => {
     expect(list([link("1", { estimatedArrival: "2027-01-06" })], was, d)).toMatchObject([{ moved: [{ what: "ETA", told: "2027-01-01", now: "2027-01-06" }] }]);
     expect(list([link("1", { estimatedArrival: "2027-01-03" })], was, d)).toEqual([]);
     expect(list([link("1", { estimatedArrival: "2027-01-06", actualArrival: "2027-01-06" })], was, d)).toEqual([]);
+  });
+
+  it("does not list a customer just told the sailing's own ETA because the shipment still holds another", () => {
+    const d = { ...dates("2026-12-05", []), eta: "2027-01-12" };
+    const held = [link("1", { estimatedArrival: "2027-01-02" })];
+    for (const kind of ["booking_confirmed", "rolled", "dates_changed"]) expect(list(held, [told("1", "2026-11-21T08:00:00Z", { kind, etaPod: "2027-01-12" })], d).filter((r) => !r.told)).toEqual([]);
+    // Told the shipment's own, as a status does, or an ETA the sailing no longer gives: it has moved.
+    expect(list(held, [status("1", "2026-11-21T08:00:00Z", { etaPod: "2027-01-12" })], d)).toMatchObject([{ moved: [{ now: "2027-01-02" }] }]);
+    expect(list(held, [told("1", "2026-11-21T08:00:00Z", { kind: "rolled", etaPod: "2027-01-08" })], d)).toMatchObject([{ moved: [{ what: "ETA", told: "2027-01-08" }] }]);
+  });
+
+  it("gives the sailing's new ETA with a moved departure, not the one the shipment still holds", () => {
+    const d = { ...dates("2026-12-12", [change("2026-12-05", "2026-12-12", "2026-11-24T08:00:00Z")]), eta: "2027-01-19" };
+    const was = [told("1", "2026-11-21T08:00:00Z", { kind: "booking_confirmed", etaPod: "2027-01-12" })];
+    expect(list([link("1", { estimatedArrival: "2027-01-02" })], was, d)).toMatchObject([{ moved: [{ what: "Departure", now: "2026-12-12" }, { what: "ETA", told: "2027-01-12", now: "2027-01-19" }] }]);
   });
 
   it("leaves out whom nobody told since the shipment was linked, the Short-shipped and the cancelled", () => {

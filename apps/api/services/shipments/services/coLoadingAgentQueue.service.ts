@@ -13,7 +13,7 @@ import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxCorrectionsWor
 import { moreItem } from "../lib/coLoadingAgent";
 import { checkMeasured, measuredItem, measuredWords } from "../lib/coLoadingAgentMeasure";
 import { agentPlan } from "../lib/coLoadingAgentPlan";
-import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
+import { agentWords, holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
 import { chargeItem, NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput, type ProposedBoxValues } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
@@ -296,7 +296,7 @@ class CoLoadingAgentQueueService {
     const agent = await coLoadingAgentService.agentOf(caller, asked);
     const services = await coLoadingAgentService.servicesOf(agent, caller.companyID);
     const rows = await recordRepo.newsOf(services.map((s) => s.id), agent, caller.companyID, caller.role === AGENT_ROLE ? caller.userID : null, daysAgo(NEWS_SHOWN_DAYS));
-    return rows.map((n) => ({ id: n.id, at: n.at.toISOString(), serviceId: n.serviceId, service: n.service, sailingId: n.sailingId, sailing: nameOf(n), text: n.text }));
+    return rows.map((n) => ({ id: n.id, at: n.at.toISOString(), serviceId: n.serviceId, service: n.service, sailingId: n.sailingId, sailing: nameOf(n), text: agentWords(n, caller) }));
   }
 
   async newsSeen(ids: string[], caller: Caller): Promise<void> {

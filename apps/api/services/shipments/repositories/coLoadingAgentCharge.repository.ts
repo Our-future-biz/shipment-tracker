@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { AgentCharge } from "../interfaces/interfaces";
 import type { OwnChargeInput } from "../lib/coLoadingAgentCharge";
@@ -65,6 +65,12 @@ export const coLoadingAgentChargeRepository = {
       .orderBy(...(ours ? [asc(t.createdAt), asc(t.id)] : [sql`CASE WHEN ${t.status} = 'waiting' THEN 0 ELSE 1 END`, desc(t.createdAt), desc(t.id)]))
       .limit(300);
     return rows.map(({ charge, ...rest }) => ({ ...charge, ...rest }));
+  },
+
+  /** How many charges for the sailing's box itself wait for our answer. */
+  async waitingOnBox(sailingId: string, companyId: string): Promise<number> {
+    const [row] = await db.select({ n: count() }).from(t).where(and(live(companyId), eq(t.sailingId, sailingId), isNull(t.shipmentId), eq(t.status, "waiting")));
+    return row?.n ?? 0;
   },
 
   /** Settles a charge that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */

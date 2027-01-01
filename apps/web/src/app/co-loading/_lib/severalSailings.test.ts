@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alreadyThere, severalPlan, severalRowProblem, severalRows, withCutoff, withDeparture } from "./severalSailings";
+import { alreadyThere, relaidRows, severalPlan, severalRowProblem, severalRows, withCutoff, withDeparture } from "./severalSailings";
 
 // Create several (Council Outlay 19, K9). A Monday.
 const TODAY = "2027-01-04";
@@ -67,5 +67,21 @@ describe("a row changed by hand", () => {
     expect(severalRowProblem({ ...a, cutoffDate: "2027-02-03" }, plan.shared, [])).toContain("cut-off cannot be after");
     expect(severalRowProblem(a, plan.shared, [a, { ...b, departureDate: a.departureDate }])).toContain("Another row");
     expect(severalRowProblem(a, plan.shared, [a, { ...b, on: false, departureDate: a.departureDate }])).toBeNull();
+  });
+});
+
+describe("the rows laid anew", () => {
+  const rows = severalRows(plan, "2027-02-02", 7, 4, [], TODAY);
+  const typed = rows.map((r, i) => (i === 1 ? { ...r, vessel: "MSC Anna", voyage: "1W", departureDate: "2027-02-10" } : r));
+  it("keep what was typed in a row when there are more of them or fewer", () => {
+    const more = severalRows(plan, "2027-02-02", 7, 6, [], TODAY);
+    const laid = relaidRows(more, typed, new Set([1]), false, TODAY);
+    expect(laid).toEqual([more[0], typed[1], ...more.slice(2)]);
+    expect(relaidRows(more.slice(0, 1), typed, new Set([1]), false, TODAY)).toEqual([more[0]]);
+  });
+  it("move its dates with another first departure, its name kept", () => {
+    const fresh = severalRows(plan, "2027-02-09", 7, 4, [], TODAY);
+    expect(relaidRows(fresh, typed, new Set([1]), true, TODAY)[1]).toMatchObject({ vessel: "MSC Anna", voyage: "1W", departureDate: "2027-02-16", cutoffDate: "2027-02-11" });
+    expect(relaidRows(fresh, typed, new Set(), true, TODAY)).toEqual(fresh);
   });
 });

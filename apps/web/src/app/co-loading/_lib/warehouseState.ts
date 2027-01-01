@@ -25,6 +25,8 @@ export interface ShipmentWarehouseState {
   storage?: { chargeableDays: number; estimatedCzk: number } | null;
   /** The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05). */
   box?: { number: string; stuffed: boolean } | null;
+  /** Part of the cargo is still to come in: another warehouse record of it is only expected, so it is not all in the hub yet. */
+  partExpected?: boolean;
   /** Ready by the release lines: whether the prepayment stop was asked - "not_asked" on this list (S5-01). */
   payment?: string;
   /** Who collects the cargo: customer | us | unknown (S5-02). */
@@ -55,9 +57,12 @@ export const isWarehouseState = (s: string): s is WarehouseState => Object.hasOw
  * - "Stuffed in MSCU6119027" / "Planned in MSCU6119027" for a house in an export box at the hub (Test
  *   Council S5-05: a stuffed house showed only "Received", so a roll left it in the old box unseen);
  * - "Received · payment not checked" where the release lines are clear but this list did not ask the
- *   prepayment stop (S5-01: "Ready for pick-up" was said over an unpaid prepayment job).
+ *   prepayment stop (S5-01: "Ready for pick-up" was said over an unpaid prepayment job);
+ * - "Received · a part still to come" for cargo in two deliveries of which one is in: its mark stays Booked until both are.
  */
-export function warehouseStateWords(s: Pick<ShipmentWarehouseState, "state" | "shortColli"> & Pick<Partial<ShipmentWarehouseState>, "box" | "payment">): string {
+export function warehouseStateWords(s: Pick<ShipmentWarehouseState, "state" | "shortColli"> & Pick<Partial<ShipmentWarehouseState>, "box" | "payment" | "partExpected">): string {
+  const { partExpected, ...here } = s;
+  if (partExpected) return `${warehouseStateWords(here)} · a part still to come`;
   if (!isWarehouseState(s.state)) return s.state;
   if (s.box && s.state !== "released" && s.state !== "expected") return `${s.box.stuffed ? "Stuffed" : "Planned"} in ${s.box.number}`;
   if (s.state === "ready" && s.payment === "not_asked") return "Received · payment not checked";

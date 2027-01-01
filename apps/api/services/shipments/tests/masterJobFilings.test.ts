@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { cutoffsOf, opsDay, type CutoffJob } from "../lib/managersCockpit";
-import { filedFor, masterJobFilings, nextDeadline, otherShip, taskOfFiling, type FilingHouse, type FilingMasterJob, type SentFiling } from "../lib/masterJobFilings";
+import { filedFor, masterJobFilings, nextDeadline, otherShip, stillSent, taskOfFiling, type FilingHouse, type FilingMasterJob, type SentFiling } from "../lib/masterJobFilings";
 
 // The filings of a master job, once for all its shipments, and its next deadline (Council Outlay 17, E1 and E3).
 
@@ -42,6 +42,14 @@ describe("the filings of a master job", () => {
     expect(si).toMatchObject({ name: "SI", date: "2026-12-30", time: "14:30", due: "urgent", days: 0, minutesLeft: 210, sent: null });
     expect(masterJobFilings(mj({ siClosingTime: "10:00" }), HOUSES, [], DAY)[1]).toMatchObject({ due: "missed", minutesLeft: null });
     expect(masterJobFilings(mj({ vgmClosing: null }), HOUSES, [], DAY)[0]).toMatchObject({ date: null, due: null, state: "open" });
+  });
+
+  it("holds as sent only as it is shown: for the same ship and shipments, and once it has left", () => {
+    expect(stillSent("siClosing", mj(), HOUSES, [sent()])).toBe(true);
+    expect(stillSent("vgmClosing", mj(), HOUSES, [sent()])).toBe(false);
+    expect(stillSent("siClosing", mj(), [...HOUSES, house("3")], [sent()])).toBe(false);
+    expect(stillSent("siClosing", mj({ vessel: "MSC BELLA" }), HOUSES, [sent()])).toBe(false);
+    expect(stillSent("siClosing", mj({ actualDeparture: "2027-01-12" }), [house("1")], [sent()])).toBe(true);
   });
 
   it("shows an import only what has a deadline, and AMS or ISF once a shipment waits for it", () => {

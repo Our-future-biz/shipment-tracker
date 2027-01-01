@@ -82,6 +82,8 @@ export interface ShipmentWarehouseState {
    * said over it). False for import cargo, for cargo not arrived yet and for cargo that left.
    */
   stillAtHub: boolean;
+  /** Part of the cargo is still to come: another live gate record of the shipment is only expected, while this one has come in. */
+  partExpected: boolean;
 }
 
 /** What else is known of a gate record, for its shipment's line. */
@@ -162,6 +164,7 @@ export function warehouseStates(
       payment: lines.state === "ready" ? (x?.payment ?? "not_asked") : "not_asked",
       box,
       stillAtHub,
+      partExpected: state !== "expected" && parts.some((p) => p.s === "expected"),
     };
   });
 }

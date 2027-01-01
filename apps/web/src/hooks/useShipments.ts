@@ -304,6 +304,8 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
 export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchType: "active" | "none" = "active") {
   invalidateMasterJobViews(queryClient, refetchType);
   queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "sailing"], refetchType });
+  // Its marks on the board, which the bell counts (TO_LOOK_AT_KEY): a mark of the cargo goes this way too.
+  queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "to-look-at"], refetchType });
   // An ATD of the master job cleared takes its shipments' Cargo shipped tick back.
   queryClient.invalidateQueries({ queryKey: ["shipment-tasks"], refetchType });
   queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all, refetchType });

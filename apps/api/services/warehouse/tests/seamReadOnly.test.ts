@@ -56,6 +56,13 @@ describe("where a shipment's cargo stands in the warehouse", () => {
     expect(stateOf({ expReceipt: at("2026-11-02T09:00:00Z"), leftAt: at("2026-11-06T09:00:00Z") })).toMatchObject({ state: "released" });
   });
 
+  it("says when a part of it is still to come: two deliveries, the newer one in", () => {
+    const parts = (first: Partial<StateRecord>) => warehouseStates([record({ id: "old", ...first }), record({ id: "new", createdAt: at("2026-11-02T00:00:00Z"), expReceipt: at("2026-11-02T09:00:00Z") })], new Map())[0]!;
+    expect(parts({})).toMatchObject({ state: "received", movementId: "new", more: 1, partExpected: true });
+    expect(parts({ expReceipt: at("2026-11-01T09:00:00Z") }).partExpected).toBe(false);
+    expect(stateOf().partExpected).toBe(false);
+  });
+
   it("is short while a Short exception is open on cargo that came in part", () => {
     const short = new Map([["m1", 2]]);
     expect(stateOf({ receivedAt: at("2026-11-03T09:00:00Z") }, short)).toMatchObject({ state: "short", shortColli: 2 });

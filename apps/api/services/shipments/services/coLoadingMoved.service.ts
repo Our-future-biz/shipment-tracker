@@ -10,6 +10,7 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingCopyService } from "./coLoadingCopy.service";
 import { coLoadingMasterJobService } from "./coLoadingMasterJob.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { coLoadingTodoService } from "./coLoadingTodo.service";
 
 type Actor = { userID: string; companyID: string; role: string };
 
@@ -47,6 +48,15 @@ class CoLoadingMovedService {
     }
     if (asked.shipmentIds.length > 0) Object.assign(result, await coLoadingCopyService.copy(sailing.id, asked.shipmentIds, actor));
     if (asked.chat && (result.copied > 0 || result.masterJob?.changed)) Object.assign(result, await this.tell(sailing, before, actor));
+    // What was not done stays on the sailing until somebody puts it right (T2); the shipments refused are kept by the copy.
+    await coLoadingTodoService.keep(
+      sailing.id,
+      [
+        ...(result.masterJob?.changed === false ? [`The Master Job does not have the sailing's new vessel and dates - ${result.masterJob.reason}`] : []),
+        ...(result.notTold?.length ? [`${result.notTold.join(", ")}: that the sailing moved could not be written in the chat - tell their people yourself.`] : []),
+      ],
+      actor,
+    );
     return result;
   }
 

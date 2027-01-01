@@ -262,12 +262,12 @@ export function CreateSailingModal({
           )}
           {field(
             "Cargo in by, the cut-off (optional)",
-            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day) => { set("cutoffDate", day || null); if (!day) set("cutoffTime", ""); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day, part) => { set("cutoffDate", day || null); if (!day && !part) set("cutoffTime", ""); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
             cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="Into the hub. Without an hour, the whole day counts." />,
           )}
           {field(
             "Documents by (optional)",
-            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day) => { set("docsCutoffDate", day || null); if (!day) set("docsCutoffTime", ""); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
+            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day, part) => { set("docsCutoffDate", day || null); if (!day && !part) set("docsCutoffTime", ""); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
             docsProblem ? <span className="text-red-600" role="alert">{docsProblem}</span> : "When the shipping documents must be in.",
           )}
           {field(

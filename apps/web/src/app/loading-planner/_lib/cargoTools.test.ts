@@ -253,6 +253,14 @@ describe("a box plan against its sailing's cargo", () => {
     expect(boxCargoDiffers([job[0]!, draft("b", "CZ2", { lengthMm: 500, widthMm: 400, heightMm: 300 })], job)).toBe(false);
   });
 
+  it("counts the colli of a shipment with no sizes, all its lines together", () => {
+    const bare = { lengthMm: null, widthMm: null, heightMm: null };
+    const now = [draft("a", "CZ2", { ...bare, colli: 2 }), draft("b", "CZ2", { ...bare, colli: 3 })];
+    expect(boxCargoDiffers([draft("p", "CZ2", { colli: 5 })], now)).toBe(false);
+    expect(boxCargoDiffers([draft("p", "CZ2", { colli: 2 })], now)).toBe(true);
+    expect(boxCargoDiffers([draft("p", "CZ2", { colli: 2 })], [{ ...now[0]!, colli: null }, now[1]!])).toBe(false);
+  });
+
   it("does not mind the letters of a job number, which follow the Freight Mode", () => {
     const [before, after] = ["CZLCL00000053", "CZFCL00000053"].map((group) => [draft("a", group)]) as [DraftLine[], DraftLine[]];
     expect(boxCargoDiffers(before, after)).toBe(false);

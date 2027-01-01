@@ -144,6 +144,9 @@ describe("a shipment's mark once its sailing has left (Test Council S1-06)", () 
     const [hit, clear, unread] = [{ hits: 1, read: true }, { hits: 0, read: true }, { hits: 0, read: false }];
     expect(loadedWithMatchRefusal("departed", "loaded", false, hit)).toBe("A party on a shipment to mark matched in sanctions screening: once the sailing is set to Departed, only managers and admins mark it Loaded.");
     expect(loadedWithMatchRefusal("departed", "loaded", false, hit, "link")).toBe("A party on a shipment to link matched in sanctions screening: once the sailing is set to Departed, only managers and admins link it as Loaded.");
+    expect(loadedWithMatchRefusal("departed", "loaded", false, { hits: 0, read: true, unscreened: 1, dangerousUnnamed: 1 })).toBe("Of what you mark, a party on it was never screened and its dangerous goods have no UN number and class: once the sailing is set to Departed, only managers and admins mark it Loaded.");
+    expect(loadedWithMatchRefusal("closed", "loaded", false, { hits: 0, read: true, unscreened: 1 })).toBeNull();
+    expect(loadedWithMatchRefusal("departed", "loaded", true, { hits: 0, read: true, unscreened: 1, dangerousUnnamed: 1 })).toBeNull();
     expect(loadedWithMatchRefusal("arrived", "loaded", false, unread, "link")).toMatch(/could not be read.*Until then only a manager links a shipment as Loaded to a sailing set to Arrived\.$/);
     for (const free of [loadedWithMatchRefusal("departed", "loaded", true, hit, "link"), loadedWithMatchRefusal("closed", "loaded", false, hit, "link"), loadedWithMatchRefusal("departed", "short_shipped", false, hit, "link"), loadedWithMatchRefusal("departed", "loaded", false, clear, "link")]) expect(free).toBeNull();
   });

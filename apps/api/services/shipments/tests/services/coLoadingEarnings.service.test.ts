@@ -18,7 +18,7 @@ const repo = vi.hoisted(() => ({
   waitingByKind: vi.fn(),
   listOfServices: vi.fn(),
   unlinkMany: vi.fn(),
-  sailingOfShipment: vi.fn(),
+  lastOffOf: vi.fn(async (): Promise<unknown> => null), sailingOfShipment: vi.fn(),
   comingOfServices: vi.fn(),
   rememberLinked: vi.fn(),
   setOverNotified: vi.fn(),
@@ -1321,8 +1321,13 @@ describe("moving or removing several shipments at once (Council Outlay 14, A9)",
       kept.push(judge(sailing(), sailing({ id: OTHER, stage: "closed" })));
       return "moved";
     });
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: true, shipments: [] });
     await service.moveShipments(SAILING, [A, B], OTHER, " Box full ", USER);
     expect(kept).toEqual(["Box full"]);
+    // Closed between the click and the lock, with a party that matched: still a manager's.
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: true, shipments: [{ shipmentId: A, parties: [], unscreened: 0, hits: 1 }] });
+    await expect(service.moveShipments(SAILING, [A, B], OTHER, "Box full", USER)).rejects.toMatchObject({ code: "permission_denied" });
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: true, shipments: [] });
   });
 
   it("holds each to the rules of a single move: a reason, another sailing of the service, the box's own kind", async () => {

@@ -522,11 +522,15 @@ describe("what each side tells the other", () => {
   });
 
   it("lists the agent's news as its own account's, and to our people all of it", async () => {
-    records.newsOf.mockResolvedValue([{ id: "n1", serviceId: LANE, service: "Shanghai", sailingId: null, vessel: "", voyage: "", did: "confirmed", text: "Confirmed to you: CZ1", at: new Date("2026-12-31T08:00:00Z") }]);
+    records.newsOf.mockResolvedValue([{ id: "n1", serviceId: LANE, service: "Shanghai", sailingId: null, vessel: "", voyage: "", did: "confirmed", shipmentIds: [A], text: "Confirmed", agentText: "Confirmed to you: CZ1", at: new Date("2026-12-31T08:00:00Z") }]);
     expect(await service.news(agent, THEIRS)).toEqual([{ id: "n1", at: "2026-12-31T08:00:00.000Z", serviceId: LANE, service: "Shanghai", sailingId: null, sailing: "", text: "Confirmed to you: CZ1" }]);
     expect(records.newsOf).toHaveBeenLastCalledWith([LANE, EXPORT], MINE, COMPANY, "ag1", expect.any(Date));
     await service.news(boss, MINE);
     expect(records.newsOf).toHaveBeenLastCalledWith([LANE, EXPORT], MINE, COMPANY, null, expect.any(Date));
+    // Our answer to a charge for the box names its amount: a manager's to read, as the box costs are.
+    records.newsOf.mockResolvedValue([{ id: "n2", serviceId: LANE, service: "Shanghai", sailingId: null, vessel: "", voyage: "", did: "answered", shipmentIds: [], text: "Accepted the agent's charge: Storage", agentText: "Your charge is accepted: 250.00 EUR, Storage", at: new Date("2026-12-31T08:00:00Z") }]);
+    expect((await service.news(boss, MINE))[0]!.text).toContain("250.00 EUR");
+    expect((await service.news({ ...boss, role: "user" }, MINE))[0]!.text).toBe("Accepted the agent's charge: Storage");
     await service.newsSeen([A, A, "x"], agent);
     expect(records.seen).toHaveBeenCalledWith([A], COMPANY, "ag1", { side: "ours", agentCustomerId: MINE });
     await expect(service.newsSeen([A], boss)).rejects.toMatchObject({ code: "permission_denied" });

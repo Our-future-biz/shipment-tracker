@@ -9,7 +9,7 @@ import { boxCostWith, boxKindOfAgent, boxKindOfCharge, checkOwnCharge, extraChar
 import { BOX_COST_KINDS } from "../lib/coLoadingBoxCosts";
 import type { BoxCostKind } from "../interfaces/interfaces";
 import { refuseReasonProblem } from "../lib/coLoadingAgentQueue";
-import { sentences } from "../lib/coLoadingAgentRecord";
+import { boxMoneyHidden, sentences } from "../lib/coLoadingAgentRecord";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -56,6 +56,9 @@ const item = (r: ListedCharge): AgentCostCharge => ({
   updatedAt: r.updatedAt.toISOString(),
 });
 
+/** One for the box as anybody but a manager and the agent itself reads it. */
+const withoutAmount = <T extends AgentCostCharge>(c: T): T => ({ ...c, amount: 0, currency: "", amountHidden: true });
+
 // The money between us and a handling agent (Council Outlay 18, step 9; rules in lib/coLoadingAgentCharge): what we agreed for
 // its bookings and what we made of it since, and what it charges us itself, which a manager accepts or refuses.
 class CoLoadingAgentChargeService {
@@ -68,10 +71,11 @@ class CoLoadingAgentChargeService {
     const services = await portal.servicesOf(agent, companyId);
     const [{ rows, more }, charges] = await Promise.all([repo.moneyBookings(agent, services.map((s) => s.id), companyId), repo.list(companyId, { agentCustomerId: agent })]);
     const changes = await this.changesOf(rows.map((b) => b.id), caller);
+    const hidden = boxMoneyHidden(caller.role);
     return {
       bookings: rows.map((b) => ({ id: b.id, serviceId: b.serviceId, jobNumber: b.jobNumber, shipper: b.shipper, consignee: b.consignee, reference: b.reference, charges: moneyCharges(b.charges, changes?.get(b.id) ?? []), acceptedAt: b.decidedAt?.toISOString() ?? null })),
       more,
-      charges: charges.filter((c) => services.some((s) => s.id === c.serviceId)).map(item),
+      charges: charges.filter((c) => services.some((s) => s.id === c.serviceId)).map((c) => (hidden && !c.shipmentId ? withoutAmount(item(c)) : item(c))),
       changesRead: changes !== null,
     };
   }
@@ -148,7 +152,7 @@ class CoLoadingAgentChargeService {
         const shown = item(r);
         if (r.shipmentId) return { ...shown, shipmentId: r.shipmentId, ...(invoiced.has(r.shipmentId) ? { invoiced: true } : {}), shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
         // A charge for the box is a box cost: its amount is a manager's to read, as the box costs are (Council Outlay 19, F12).
-        if (!isManager) return { ...shown, amount: 0, currency: "", amountHidden: true, shipmentId: null, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
+        if (!isManager) return { ...withoutAmount(shown), shipmentId: null, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
         // Where its charge code puts it (F1), which the manager may change: all three costs are given.
         const goesTo = boxKindOfCharge(r.code, service);
         return {
@@ -221,7 +225,7 @@ class CoLoadingAgentChargeService {
     if (picked !== undefined && !isBoxCostKind(picked)) throw APIError.invalidArgument("Pick the box cost: Origin Costs, Ocean Freight or Destination Costs.");
     const { companyID: companyId } = actor;
     const sailing = await sailings.get(row.sailingId, companyId);
-    if (!sailing) throw APIError.failedPrecondition("The sailing was deleted: the charge can only be refused.");
+    if (!sailing) throw APIError.failedPrecondition("The sailing was cancelled or removed: the charge can only be refused. What is owed all the same comes with the agent's invoice.");
     if (row.containerNo > sailing.containerCount) throw APIError.failedPrecondition(`The sailing has no container ${row.containerNo} any more: the charge can only be refused.`);
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
     // By its charge code, as its invoice will be sorted (Council Outlay 19, F1), unless the manager picked another cost.

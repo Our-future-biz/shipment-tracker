@@ -105,7 +105,8 @@ export function ServiceSettingsModal({ section, onClose, service }: { section: S
             </button>
           ))}
         </nav>
-        <div className="min-h-[320px] min-w-0 flex-1">
+        {/* Typing or picking on in a section takes the question back. */}
+        <div className="min-h-[320px] min-w-0 flex-1" onInputCapture={ask.stay} onClickCapture={ask.stay}>
           <SettingsPaneContext.Provider value={report}>
             {sections
               .filter((s) => s.key === shown || opened.includes(s.key))

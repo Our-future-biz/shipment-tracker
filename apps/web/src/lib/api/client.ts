@@ -21125,7 +21125,7 @@ export namespace interfaces {
         /**
          * A box cost, or a change of the sailing that moves them: "containers" (numbers in the amounts) or "departure" (dates in the notes).
          */
-        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state"
+        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state" | "rest" | "screening" | "cancelled"
         oldAmount: number | null
         oldCurrency: string
         oldNote: string
@@ -21510,6 +21510,10 @@ export namespace interfaces {
          */
         stillAtHub: boolean
         /**
+         * Part of the cargo is still to come in: another gate record of the shipment is only expected.
+         */
+        partExpected?: true
+        /**
          * Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on Co-Loading's reads (S5-01).
          */
         payment: string
@@ -21654,6 +21658,11 @@ export namespace interfaces {
          * The sailing it is on; null when it is on none.
          */
         on: ShipmentSailingItem | null
+
+        /**
+         * On none now: the sailing it was last taken off, and whether that one was cancelled. The vessel still on the shipment may be this one's. Left out when it never was on one.
+         */
+        takenOff?: { vessel: string; voyage: string; cancelled: boolean }
 
         /**
          * The open services that stand for its Service Name and take its kind of shipment; empty when Co-Loading is not for it.
@@ -21865,6 +21874,8 @@ export namespace interfaces {
       what: string
       amount: number
       currency: string
+      /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency). */
+      amountHidden?: boolean
       status: "waiting" | "accepted" | "refused"
       reason: string
       /** Accepted once its shipment was invoiced to the customer: "Agreed, send your invoice". Left out otherwise. */
@@ -21886,8 +21897,6 @@ export namespace interfaces {
       goesTo?: "origin" | "ocean" | "destination" | "extra"
       /** For a manager, of a container's charge: the box's three costs as they are now, for picking another than `goesTo`. */
       boxCosts?: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean }[]
-      /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency). */
-      amountHidden?: boolean
     }
 
     export interface AgentMoney {
@@ -22800,6 +22809,11 @@ export namespace interfaces {
         toConfirm?: number
 
         /**
+         * On the board and its service's list of sailings: its parties not screened and those that matched.
+         */
+        screening?: { unscreened: number; hits: number; read?: boolean }
+
+        /**
          * On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it.
          */
         shortShipped?: number
@@ -23258,6 +23272,21 @@ export namespace interfaces {
          * The sailing it is on now, one of `sailings`; null when it is on none.
          */
         sailingId: string | null
+
+        /**
+         * "Sailed" of one loaded in part: how many of its colli went.
+         */
+        loadedColli?: number
+
+        /**
+         * "Rolled": its sailing was cancelled. Left out, it was moved - and, on none now, taken off since.
+         */
+        sailingCancelled?: true
+
+        /**
+         * "Dates changed": the departure moved, so the sailing's ETA goes before the shipment's own, which may be from before.
+         */
+        departureMoved?: true
         seen: { toldAt?: string; movedAt?: string }
     }
 
@@ -29894,6 +29923,8 @@ export namespace interfaces {
         equipment: string
         /** Any of its houses is booked on a sailing. */
         onSailing: boolean
+        /** Its houses are booked on several sailings and no single one has most of them: no plan is shown then. */
+        severalSailings?: true
         /** Null while nobody made a plan of the sailing's box. */
         box: SailingBoxPlan | null
     }

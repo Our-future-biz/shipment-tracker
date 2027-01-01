@@ -17,6 +17,8 @@ export const hubDue = (s: { stage: string; cutoffDate: string | null }, today: s
 /** What our warehouse says of cargo that came in: a short one came too, with fewer colli; a released one went out into its box. */
 const CAME_IN = new Set(["received", "ready", "short", "released"]);
 export const cameIn = (warehouseState: string | null | undefined): boolean => CAME_IN.has(warehouseState ?? "");
+/** The state the In hub mark goes by: cargo of which a part is still to come (two deliveries) is not all in, so only expected. */
+export const hubState = (w: { state: string; partExpected?: boolean } | undefined): string | undefined => (w?.partExpected ? "expected" : w?.state);
 
 interface HubRow {
   shipmentId: string;

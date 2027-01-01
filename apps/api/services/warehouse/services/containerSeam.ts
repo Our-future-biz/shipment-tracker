@@ -400,6 +400,14 @@ export interface HouseBooking {
 
 export const CLOSE_OVERRIDE_EVENT = "closeOverride";
 
+/** The sailing most of a box's houses are booked on (one id a house); null with none, or with no single one. */
+export function sailingOfMost(sailingIds: readonly string[]): string | null {
+  const counts = new Map<string, number>();
+  for (const id of sailingIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const [first, second] = [...counts].sort((a, b) => b[1] - a[1]);
+  return first && first[1] !== second?.[1] ? first[0] : null;
+}
+
 /**
  * The houses that are no longer where the box is, in words. The box's sailing is the one most of its
  * houses are booked on; with no single one, the sailings are named and nobody is singled out. A box

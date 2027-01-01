@@ -17,7 +17,7 @@ import { coLoadingServiceService } from "./coLoadingService.service";
 import { masterJobService } from "./masterJob.service";
 import { keptBehindRefusal } from "../lib/coLoadingWarehouseRule";
 import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
-import { coLoadingStatusService } from "./coLoadingStatus.service";
+import { coLoadingStatusService, statusNotSet } from "./coLoadingStatus.service";
 import { coLoadingTodoService } from "./coLoadingTodo.service";
 import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
 import { type Actor, RULE, asStored, jobsOf, nameOf, notYours, once, takeBack, whyNot } from "./coLoadingRollShared";
@@ -188,7 +188,7 @@ class CoLoadingDepartureService {
     if (status && !stageHasLeft(stage)) throw APIError.invalidArgument("The loaded shipments' status is set as the sailing leaves.");
     const sailing = await this.stageNow(id, stage, input, actor);
     if (status) sailing.statuses = await coLoadingStatusService.setLoaded(sailing.id, status, actor);
-    await coLoadingTodoService.keep(sailing.id, [...(sailing.atd?.notes ?? []), ...(sailing.statuses?.refused ?? []).map((r) => `${r.jobNumber}: the status "${status}" was not set - ${r.reason}`)], actor);
+    await coLoadingTodoService.keep(sailing.id, [...(sailing.atd?.notes ?? []), ...(status && sailing.statuses ? statusNotSet(status, sailing.statuses) : [])], actor);
     return sailing;
   }
 

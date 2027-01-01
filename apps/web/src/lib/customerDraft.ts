@@ -114,6 +114,39 @@ export function standardDraft(kind: NoticeKindValue, language: NoticeLanguage): 
   };
 }
 
+/** Why a shipment waits for another sailing: its own was cancelled (Council Outlay 19, K14), or it was taken off it. */
+export type WaitsAfter = "cancelled" | "taken_off";
+
+/** What a customer is told whose shipment waits for another sailing: there is none to name, and no dates. */
+export const WAITING_LEADS: Record<WaitsAfter, Record<NoticeLanguage, { subject: string; lead: string }>> = {
+  cancelled: {
+    en: { subject: "sailing cancelled", lead: "We are sorry to inform you that the planned sailing of your shipment {reference} has been cancelled. We will let you know the new sailing." },
+    cs: { subject: "odjezd zrušen", lead: "omlouváme se, plánovaný odjezd Vaší zásilky {reference} byl zrušen. O novém odjezdu Vás budeme informovat." },
+  },
+  taken_off: {
+    en: { subject: "change of sailing", lead: "We are sorry to inform you that your shipment {reference} will not go on the planned sailing. We will let you know the new sailing." },
+    cs: { subject: "změna odjezdu", lead: "omlouváme se, Vaše zásilka {reference} neodjede plánovaným odjezdem. O novém odjezdu Vás budeme informovat." },
+  },
+};
+
+/** The wording of "Rolled" for a shipment that waits for another sailing. */
+export const waitingDraft = (why: WaitsAfter, language: NoticeLanguage): DraftText => ({
+  subject: `${SUBJECT} · ${WAITING_LEADS[why][language].subject}`,
+  message: `${OPENING[language]}\n\n${WAITING_LEADS[why][language].lead}\n\n{facts}\n\n${CLOSING[language]}`,
+});
+
+const sameName = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+/**
+ * Why a shipment on no sailing waits for another one, or null: it was taken off one (`takenOff`), has not left, and the vessel
+ * still on it is that sailing's, or none. Another vessel on it is the one it was rolled to, by its master job's new schedule.
+ */
+export function waitsAfter(shipment: { vessel?: string | null; voyage?: string | null; actualDeparture?: string | null }, takenOff: { vessel: string; voyage: string; cancelled: boolean } | null | undefined): WaitsAfter | null {
+  if (!takenOff || shipment.actualDeparture) return null;
+  const holdsOld = !(shipment.vessel ?? "").trim() || (sameName(shipment.vessel, takenOff.vessel) && sameName(shipment.voyage, takenOff.voyage));
+  return holdsOld ? (takenOff.cancelled ? "cancelled" : "taken_off") : null;
+}
+
 /** "1,500" is one and a half to a Czech reader: figures are written the way of the message's language. */
 export const numberIn: Record<NoticeLanguage, (n: number) => string> = {
   en: fmtNum,
@@ -159,7 +192,7 @@ export type NoticeDateKey = "eta" | "warehouse" | "delivery";
 export type NoticeDates = Record<NoticeDateKey, string | null>;
 
 const NOTICE_DATE_NAMES: Record<NoticeDateKey, string> = { eta: "ETA", warehouse: "ETA warehouse", delivery: "Delivery" };
-const NOTICE_DATE_KEYS = ["eta", "warehouse", "delivery"] as const;
+export const NOTICE_DATE_KEYS = ["eta", "warehouse", "delivery"] as const;
 
 /** The job's dates a notice gives, as the page has them. */
 export function noticeDates(shipment: ShipmentItem, milestones: readonly TrackingMilestone[]): NoticeDates {
@@ -223,6 +256,7 @@ export const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: 
  * its ETD is taken from the sailing, and the dates before that departure or before the ETA - the old sailing's - are left out.
  * `dates`: the dates the message is written with, when they are not the job's own now. `ownSailing`: it is on no
  * Co-Loading sailing and has not left, so the vessel and ETD on it are the sailing it was rolled to (a master job's new schedule).
+ * `unplaced`: it waits for another sailing (waitsAfter), so its vessel and every date on it are the old one's and are left out.
  */
 export function draftValues(
   shipment: ShipmentItem,
@@ -233,6 +267,7 @@ export function draftValues(
   sailing: DraftSailing | null = null,
   dates: NoticeDates = noticeDates(shipment, milestones),
   ownSailing = false,
+  unplaced = false,
 ): DraftValues {
   const row = (key: string) => milestones.find((m) => m.key === key);
   const labels = FACT_LABELS[language];
@@ -241,7 +276,7 @@ export function draftValues(
   const containers = (shipment.containers ?? []).map((c) => c.containerNumber).filter(Boolean).join(", ");
   const fromSailing = sailing !== null && !departed?.actual;
   const etd = fromSailing ? (sailing.departureDate ?? "") : (departed?.planned ?? "");
-  const leftOut = [...datesBeforeSailing(dates, milestones, sailing), ...datesBeforeEta(dates, milestones, sailing)];
+  const leftOut = unplaced ? NOTICE_DATE_KEYS : [...datesBeforeSailing(dates, milestones, sailing), ...datesBeforeEta(dates, milestones, sailing)];
   const air = isAirJob(shipment);
   // Its own vessel is the old sailing's once it was moved in Co-Loading; a week is no vessel's name.
   const vessel = fromSailing ? (sailingWeek(sailing.vessel) ? "" : sailingTitle(sailing)) : sailingTitle({ vessel: shipment.vessel ?? "", voyage: air ? "" : (shipment.voyage ?? "") });
@@ -256,13 +291,13 @@ export function draftValues(
   const facts: [string, string][] = [
     [labels.mode, [shipment.freightMode, shipment.tradeDirection].filter(Boolean).join(" ")],
     [air ? labels.houseAwb : labels.houseBol, (shipment.houseBolNumber ?? "").trim()],
-    [air ? labels.flight : labels.vessel, isRoadJob(shipment) ? "" : vessel],
+    [air ? labels.flight : labels.vessel, isRoadJob(shipment) || unplaced ? "" : vessel],
     [labels.containers, containers],
     [labels.colli, figure(Number(shipmentDeclaredFigures(shipment).packages), "")],
     [labels.weight, figure(kg, " kg")],
     [labels.volume, figure(cargo.volumeCbm, " m³")],
     [labels.route, [shipment.pol, shipment.pod].filter(Boolean).join(" → ")],
-    departed?.actual ? [labels.atd, formatDate(departed.actual)] : [labels.etd, formatDate(etd)],
+    departed?.actual ? [labels.atd, formatDate(departed.actual)] : [labels.etd, unplaced ? "" : formatDate(etd)],
     arrived?.actual ? [labels.ata, formatDate(arrived.actual)] : [labels.eta, day("eta")],
     [labels.hub, day("warehouse")],
     [labels.delivery, day("delivery")],

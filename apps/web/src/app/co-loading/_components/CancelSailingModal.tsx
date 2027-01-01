@@ -136,7 +136,7 @@ export function CancelSailingModal({ open, onClose, sailing, box }: CancelSailin
                 )}
                 <MoveFillNote {...moveFillWords(targetBox, targetFailed, target, movedCargo(rows))} />
                 <Checkbox checked={copyFacts} onChange={(e) => setCopyFacts(e.target.checked)}>
-                  Write the new sailing&apos;s vessel, voyage, departure, cut-off and ETA to the shipments
+                  Write the new sailing&apos;s vessel, voyage, departure and ETA to the shipments
                 </Checkbox>
               </>
             )}

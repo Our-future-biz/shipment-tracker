@@ -3,7 +3,7 @@
 
 import type { SailingNoticeKind } from "@/hooks/useCoLoadingServices";
 import type { interfaces } from "@/lib/api/client";
-import { CLOSING, DEPARTING, fillDraft, NO_CONTACT, numberIn, OPENING, standardDraft, type DraftText, type NoticeLanguage } from "@/lib/customerDraft";
+import { CLOSING, DEPARTING, fillDraft, NO_CONTACT, numberIn, OPENING, standardDraft, WAITING_LEADS, type DraftText, type NoticeLanguage, type WaitsAfter } from "@/lib/customerDraft";
 import { formatDate } from "@/lib/date";
 import { sailingTitle } from "@/lib/sailingWords";
 import { shipmentEmailSubject } from "@/lib/shipmentEmailSubject";
@@ -63,8 +63,8 @@ export interface MessageArrival {
 
 /**
  * The arrival a message gives: the day it arrived, else the one the sailing's Master Job holds, as the schedule gives it. Without
- * one, a shipment that is to go on another sailing or was just booked takes the day worked out for that sailing - its own may still
- * be the old sailing's; for the others its own goes first. A day before the departure is no arrival.
+ * one, a shipment that is to go on another sailing, was just booked or whose sailing moved takes the day worked out for that sailing - its
+ * own may still be the old one; for the others its own goes first. A day before the departure is no arrival.
  */
 export function messageArrival(kind: SailingNoticeKind, s: Shipment, sailing: Sailing | null): MessageArrival {
   if (s.actualArrival) return { eta: s.actualArrival, arrived: true, atHub: s.etaWarehouse && s.etaWarehouse >= s.actualArrival ? s.etaWarehouse : null };
@@ -74,28 +74,42 @@ export function messageArrival(kind: SailingNoticeKind, s: Shipment, sailing: Sa
   const leaves = s.actualDeparture ?? sailing?.departureDate ?? null;
   const own = s.estimatedArrival && (!leaves || s.estimatedArrival >= leaves) ? { eta: s.estimatedArrival, arrived: false, atHub: s.etaWarehouse && s.etaWarehouse >= s.estimatedArrival ? s.etaWarehouse : null } : null;
   const worked = sailing?.etaPort ? { eta: sailing.etaPort, arrived: false, atHub: sailing.availableAtHub ?? null } : null;
-  const byPlan = kind === "booking_confirmed" || kind === "rolled";
+  const byPlan = kind === "booking_confirmed" || kind === "rolled" || (kind === "dates_changed" && !!s.departureMoved);
   return (byPlan ? (worked ?? own) : (own ?? worked)) ?? { eta: null, arrived: false, atHub: null };
 }
 
 const FACTS = {
-  en: { sailing: "Sailing", route: "Route", cutoff: "Cargo in by", documents: "Documents by", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "Available at hub", deliver: "Please deliver the cargo to:", planned: "Planned dates; they may change with the carrier.", reference: "Shipment", cargo: "Cargo", colli: "colli" },
-  cs: { sailing: "Spoj", route: "Trasa", cutoff: "Náklad do", documents: "Dokumenty do", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "V hubu od", deliver: "Náklad prosím doručte na adresu:", planned: "Plánovaná data, dopravce je může změnit.", reference: "Zásilka", cargo: "Náklad", colli: "ks" },
+  en: { sailing: "Sailing", route: "Route", cutoff: "Cargo in by", documents: "Documents by", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "Available at hub", deliver: "Please deliver the cargo to:", planned: "Planned dates; they may change with the carrier.", reference: "Shipment", cargo: "Cargo", colli: "colli", of: "of" },
+  cs: { sailing: "Spoj", route: "Trasa", cutoff: "Náklad do", documents: "Dokumenty do", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "V hubu od", deliver: "Náklad prosím doručte na adresu:", planned: "Plánovaná data, dopravce je může změnit.", reference: "Zásilka", cargo: "Náklad", colli: "ks", of: "z" },
 } as const satisfies Record<NoticeLanguage, Record<string, string>>;
 
-/** Off a cancelled sailing and on no other yet (Council Outlay 19, K14): no sailing, and no dates, to give. */
+/** Off its sailing and on no other yet (Council Outlay 19, K14): no sailing, and no dates, to give. */
 const isUnplaced = (kind: SailingNoticeKind, s: Shipment): boolean => kind === "rolled" && !s.sailingId;
 const noSailingToName = (kind: SailingNoticeKind, s: Shipment): boolean => kind === "left_behind" || isUnplaced(kind, s);
+/** Why those that wait do: "cancelled" only when every one of them lost its sailing that way - one moved on and taken off since did not. */
+const waitsFor = (unplaced: readonly Shipment[]): WaitsAfter => (unplaced.every((s) => s.sailingCancelled) ? "cancelled" : "taken_off");
 
-/** What is said first to a customer whose shipments wait for another sailing: all of them, or some beside those moved. */
-const CANCELLED_LEADS: Record<"all" | "some", Record<NoticeLanguage, Lead>> = {
-  all: {
-    en: { subject: "sailing cancelled", one: "We are sorry to inform you that the planned sailing of your shipment {reference} has been cancelled. We will let you know the new sailing.", many: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. We will let you know the new sailing." },
-    cs: { subject: "odjezd zrušen", one: "omlouváme se, plánovaný odjezd Vaší zásilky {reference} byl zrušen. O novém odjezdu Vás budeme informovat.", many: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. O novém odjezdu Vás budeme informovat." },
+/** What is said first to a customer with several shipments that wait for another sailing: all of them, or some beside those moved. One alone: lib/customerDraft WAITING_LEADS. */
+const WAITING_MANY: Record<WaitsAfter, Record<"all" | "some", Record<NoticeLanguage, string>>> = {
+  cancelled: {
+    all: {
+      en: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. We will let you know the new sailing.",
+      cs: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. O novém odjezdu Vás budeme informovat.",
+    },
+    some: {
+      en: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. Where the new sailing is known, it is given below; we will let you know the others.",
+      cs: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. Kde je nový odjezd známý, uvádíme jej níže; o ostatních Vás budeme informovat.",
+    },
   },
-  some: {
-    en: { subject: "sailing cancelled", one: "", many: "We are sorry to inform you that the planned sailing of your shipments has been cancelled. Where the new sailing is known, it is given below; we will let you know the others." },
-    cs: { subject: "odjezd zrušen", one: "", many: "omlouváme se, plánovaný odjezd Vašich zásilek byl zrušen. Kde je nový odjezd známý, uvádíme jej níže; o ostatních Vás budeme informovat." },
+  taken_off: {
+    all: {
+      en: "We are sorry to inform you that your shipments will not go on the planned sailing. We will let you know the new sailing.",
+      cs: "omlouváme se, Vaše zásilky neodjedou plánovaným odjezdem. O novém odjezdu Vás budeme informovat.",
+    },
+    some: {
+      en: "We are sorry to inform you that your shipments will not go on the planned sailing. Where the new sailing is known, it is given below; we will let you know the others.",
+      cs: "omlouváme se, Vaše zásilky neodjedou plánovaným odjezdem. Kde je nový odjezd známý, uvádíme jej níže; o ostatních Vás budeme informovat.",
+    },
   },
 };
 
@@ -124,10 +138,17 @@ const LEADS: Record<SailingNoticeKind, Record<NoticeLanguage, Lead>> = {
   },
 };
 
+const waitingLead = (unplaced: readonly Shipment[], of: number, language: NoticeLanguage): Lead => {
+  const { subject, lead } = WAITING_LEADS[waitsFor(unplaced)][language];
+  return { subject, one: lead, many: WAITING_MANY[waitsFor(unplaced)][unplaced.length === of ? "all" : "some"][language] };
+};
+
 const lines = (facts: readonly (readonly [string, string])[]): string => facts.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
 
 const cargoOf = (s: Shipment, language: NoticeLanguage): string => {
   const n = numberIn[language];
+  // Loaded in part: how much of it went, in colli - its weight and volume are the whole shipment's.
+  if (s.loadedColli) return `${n(s.loadedColli)} ${FACTS[language].of} ${n(s.colli)} ${FACTS[language].colli}`;
   return [s.colli > 0 ? `${n(s.colli)} ${FACTS[language].colli}` : "", s.weightKg > 0 ? `${n(s.weightKg)} kg` : "", s.volumeCbm > 0 ? `${n(s.volumeCbm)} m³` : ""].filter(Boolean).join(", ");
 };
 
@@ -176,13 +197,13 @@ const subjectReferences = (shipments: readonly Shipment[], language: NoticeLangu
 export function messageOf(kind: SailingNoticeKind, group: MessageGroup, sailings: readonly Sailing[], language: NoticeLanguage, sender: string, own?: DraftText): DraftText {
   const [first] = group.shipments;
   const one = group.shipments.length === 1;
-  const unplaced = group.shipments.filter((s) => isUnplaced(kind, s)).length;
-  const lead = (unplaced === 0 ? LEADS[kind] : CANCELLED_LEADS[unplaced === group.shipments.length ? "all" : "some"])[language];
+  const unplaced = group.shipments.filter((s) => isUnplaced(kind, s));
+  const lead = unplaced.length === 0 ? LEADS[kind][language] : waitingLead(unplaced, group.shipments.length, language);
   const sailing = sailingOf(first!, sailings);
   const arrival = messageArrival(kind, first!, sailing);
   const words = FACTS[language];
   const day = (d: string | null | undefined) => (noSailingToName(kind, first!) ? "" : formatDate(d));
-  const wording: DraftText = one && kind !== "booking_confirmed" && unplaced === 0 ? (own ?? standardDraft(kind, language)) : { subject: `{reference} · ${lead.subject}`, message: `${OPENING[language]}\n\n${one ? lead.one : lead.many}\n\n{facts}\n\n${CLOSING[language]}` };
+  const wording: DraftText = one && kind !== "booking_confirmed" && unplaced.length === 0 ? (own ?? standardDraft(kind, language)) : { subject: `{reference} · ${lead.subject}`, message: `${OPENING[language]}\n\n${one ? lead.one : lead.many}\n\n{facts}\n\n${CLOSING[language]}` };
   return fillDraft(wording, {
     contact: group.contact || NO_CONTACT[language],
     reference: one ? shipmentEmailSubject(first!) : subjectReferences(group.shipments, language),
@@ -216,6 +237,7 @@ export function messageRemarks(kind: SailingNoticeKind, shipments: readonly Ship
     for (const x of used) if (!x.cutoffDate) remarks.push(`${sailingTitle(x)} has no cut-off, so the messages give none.`);
   }
   for (const x of used) if (!x.departureDate) remarks.push(`${sailingTitle(x)} has no departure date, so the messages give none.`);
+  for (const s of shipments) if (s.loadedColli) remarks.push(`${s.jobNumber}: only ${s.loadedColli} of ${s.colli} colli were loaded, and the message gives that many. Add when the rest follows, if it is known.`);
   const nowhere = shipments.filter((s) => !s.sailingId);
   if (nowhere.length > 0) remarks.push(`${nowhere.map((s) => s.jobNumber).join(", ")}: on no sailing now, so the message names none.`);
   const differ = shipments.filter((s) => !isUnplaced(kind, s)).filter((s) => {

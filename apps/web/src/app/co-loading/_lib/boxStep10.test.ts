@@ -25,7 +25,7 @@ describe("the meters", () => {
     expect([pooledWords({ capacity: { ...capacity, containers: 1 } }), pooledWords({ capacity }), pooledWords({ capacity, perContainer: per }), pooledWords({ capacity: null })]).toEqual(["", "pooled over 2 containers", "all 2 containers together", ""]);
     expect([isContainerOver(container()), isContainerOver(over)]).toEqual([false, true]);
     expect([containerMeterWords("volume", meter()), containerMeterWords("weight", over.weight!), containerMeterWords("volume", meter({ free: 0 }))]).toEqual(["room for 24.9 cbm", "over by 800 kg", "full"]);
-    expect(notInContainersWords({ containers: [container({ partUnknown: ["CZ2"] }), container({ partUnknown: ["CZ2"] })], notPlaced: ["CZ3"] })).toBe("In no container on the Master Job yet: CZ3. In several containers with no part given for each, so not in their figures: CZ2.");
+    expect(notInContainersWords({ containers: [container({ partUnknown: ["CZ2"] }), container({ partUnknown: ["CZ2"] })], notPlaced: ["CZ3"] })).toBe("In no container on the Master Job yet: CZ3. In several containers with no part given for each, so their figures are not complete: CZ2.");
     expect(notInContainersWords(per)).toBe("");
     const fill = fillOfBox({ capacity, volume: meter(), weight: null, fullPct: 61, totals: { shipments: 4 }, missing: { weight: 0, volume: 0 }, rows: [], perContainer: per } as unknown as BoxUtilization);
     expect(fill.containersOver).toBe(1);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A service's next sailings for a Sea LCL quote (Council Outlay 14, C7), against stand-ins for the
 // database and the services: which service is asked for, how many sailings come, and what each holds.
-const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn() }));
+const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn(), partiesOf: vi.fn(async () => []) }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn(), minEarnings: vi.fn() }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobIds: vi.fn(async () => []) } }));
 vi.mock("../../services/containerParts", () => ({ containerPartsOf: vi.fn(async () => []) }));
@@ -32,7 +32,7 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 // Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
 vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
 
-import { checklistsOf } from "../../services/coLoadingToday";
+import { checklistsOf, inHubOf } from "../../services/coLoadingToday";
 import { containerPartsOf } from "../../services/containerParts";
 import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
@@ -123,6 +123,16 @@ describe("nextOfService", () => {
     const { data } = await service.list(SERVICE, COMPANY);
     expect(data.map((s) => [s.fill?.containersOver, s.checklist?.overdue])).toEqual([[1, ["VGM sent"]], [undefined, undefined]]);
     expect(masterJobContainerRepository.listByMasterJobIds).toHaveBeenCalledWith(["mj-1"], COMPANY);
+  });
+
+  it("gives the service's list the board's red marks too: cargo not in the hub and parties that matched", async () => {
+    repo.listByService.mockResolvedValue([sailing(1)]);
+    services.get.mockResolvedValue({ ...open, direction: "export", transitDays: null, hubDays: null });
+    repo.boxShipmentsOf.mockResolvedValue(new Map());
+    vi.mocked(inHubOf).mockResolvedValueOnce(new Map([["sailing-1", { missing: 2, of: 3 }]]));
+    const { data } = await service.list(SERVICE, COMPANY);
+    expect(data[0]).toMatchObject({ inHub: { missing: 2, of: 3 }, screening: { unscreened: 0, hits: 0 } });
+    expect(vi.mocked(inHubOf).mock.lastCall![0]).toMatchObject([{ id: "sailing-1", direction: "export", rows: [] }]);
   });
 
   it("gives none, and says the service is not open, for a closed service or one the company does not have", async () => {

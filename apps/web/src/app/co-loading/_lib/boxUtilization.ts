@@ -101,7 +101,7 @@ export function notInContainersWords(per: NonNullable<BoxUtilization["perContain
   const parts = [...new Set(per.containers.flatMap((c) => c.partUnknown))].sort();
   return [
     per.notPlaced.length > 0 && `In no container on the Master Job yet: ${per.notPlaced.join(", ")}.`,
-    parts.length > 0 && `In several containers with no part given for each, so not in their figures: ${parts.join(", ")}.`,
+    parts.length > 0 && `In several containers with no part given for each, so their figures are not complete: ${parts.join(", ")}.`,
   ]
     .filter(Boolean)
     .join(" ");

@@ -12,6 +12,8 @@ import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { userNameOf } from "../lib/userName";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
+import { coLoadingAgentChargeRepository } from "../repositories/coLoadingAgentCharge.repository";
+import { forgetBoard } from "./coLoadingBoardKept";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingRollService } from "./coLoadingRoll.service";
 import { type Actor, jobsOf, nameOf } from "./coLoadingRollShared";
@@ -68,6 +70,8 @@ class CoLoadingCancelService {
     } catch (err) {
       throw this.halfWay(err, gone);
     }
+    // The roll keeps its own notes on the sailing (coLoadingRoll.service); what the cancellation itself adds is kept below.
+    const rolled = result.notes.length;
     const waits = off.filter((s) => s.status !== CANCELLED_STATUS);
     if (waits.length > 0) await this.tellWaiting(waits, nameOf(sailing), reason, actor, result.notes);
     const odd = rows.filter((r) => asked.toSailingId && r.counted && r.odd);
@@ -84,15 +88,22 @@ class CoLoadingCancelService {
       throw this.halfWay(err, gone);
     }
     if (!had) throw this.halfWay(APIError.notFound("The sailing was removed or cancelled meanwhile."), gone);
+    forgetBoard(actor.companyID);
     if (service.handlingAgentId) {
       const words = `Sailing ${nameOf(sailing)} was cancelled`;
       await coLoadingAgentRecordService.add("ours", { serviceId: service.id, agentCustomerId: service.handlingAgentId, sailingId: sailing.id, did: "stage", text: `${words}. Reason: ${reason}`, agentText: words }, actor);
     }
+    // Asked once it is cancelled: the agent sends none for it any more. Not read, it is left out - the charge still waits on the service's page.
+    const charges = await coLoadingAgentChargeRepository.waitingOnBox(sailing.id, actor.companyID).catch((err: unknown) => {
+      log.warn(err, "Co-Loading: the agent's charges for a cancelled sailing's box could not be read", { sailingId: sailing.id });
+      return 0;
+    });
     const toDo = [
       ...(had.masterJob ? [`The Master Job ${had.masterJob} stays as it is: cancel the booking with the carrier, and the Master Job itself on Master Jobs.`] : []),
       ...(had.costedContainers.length > 0 ? ["Box costs were set on this sailing: they stay in its record and count in no month any more. Book what the carrier still charges elsewhere."] : []),
+      ...(charges > 0 ? [`${charges === 1 ? "A charge" : `${charges} charges`} of the handling agent for this box ${charges === 1 ? "waits" : "wait"} for an answer. ${charges === 1 ? "It" : "They"} can only be refused now: what is owed all the same comes with the agent's invoice.`] : []),
     ];
-    await coLoadingTodoService.keep(sailing.id, toDo, actor);
+    await coLoadingTodoService.keep(sailing.id, [...result.notes.slice(rolled), ...toDo], actor);
     result.notes.push(...toDo);
     return result;
   }

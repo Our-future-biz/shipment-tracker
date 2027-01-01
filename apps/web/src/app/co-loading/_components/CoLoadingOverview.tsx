@@ -54,21 +54,24 @@ export function CoLoadingOverview() {
   // What the board is narrowed to stands in the address too, so a reload, the way back and the bell's link keep it (Council Outlay 19, K8).
   const show = view === "sailings" ? boardShowOf(searchParams.get("show")) : null;
   const direction = view === "sailings" ? boardDirectionOf(searchParams.get("dir")) : null;
-  const openWith = (next: "services" | "sailings" | "agent", narrowed: { show?: BoardShow | null; direction?: BoardDirection | null } = {}) => {
+  // The bell's link says whose sailings it counted: ?mine=1 a coordinator's own, ?mine=0 a manager's, which are all. It holds until the switch is used.
+  const askedMine = searchParams.get("mine");
+  const openWith = (next: "services" | "sailings" | "agent", narrowed: { show?: BoardShow | null; direction?: BoardDirection | null } = {}, keep = true) => {
     const params = new URLSearchParams();
     if (next !== "services") params.set("view", next);
     if (narrowed.show) params.set("show", narrowed.show);
     if (narrowed.direction) params.set("dir", narrowed.direction);
+    if (askedMine !== null && keep) params.set("mine", askedMine);
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
-  // "My services": only those the person coordinates, remembered in this browser; the bell's link asks for them by itself (?mine=1).
+  // "My services": only those the person coordinates, remembered in this browser.
   const coordinates = coordinatedBy(services.filter((s) => !s.closedAt), user?.id).length > 0;
   const [mineKept, keepMine] = useMyServicesOnly(user?.id);
-  const mine = coordinates && (mineKept || searchParams.get("mine") === "1");
+  const mine = coordinates && (askedMine === null ? mineKept : askedMine === "1");
   const setMine = (on: boolean) => {
     keepMine(on);
-    if (searchParams.has("mine")) openWith(view, { show, direction });
+    if (askedMine !== null) openWith(view, { show, direction }, false);
   };
   // A search looks through all of them.
   const shown = useMemo(() => tilesInOrder(searchServices(mine && !query.trim() ? coordinatedBy(services, user?.id) : services, query)), [services, query, mine, user?.id]);

@@ -76,11 +76,11 @@ describe("the board's filters (K8)", () => {
 });
 
 describe("the bell about a box (K5)", () => {
-  it("leads to the one sailing, or to the red ones - a coordinator's own services only", () => {
+  it("leads to the one sailing, or to the red ones - a coordinator's own services only, a manager's all", () => {
     const one = { sailingId: "s", serviceId: "v" };
     expect([toLookAtHref({ count: 1, sailings: [one] }, false), toLookAtHref({ count: 2, sailings: [one] }, true), toLookAtHref({ count: 2, sailings: [one] }, false)]).toEqual([
       "/co-loading/v/sailings/s",
-      "/co-loading?view=sailings&show=red",
+      "/co-loading?view=sailings&show=red&mine=0",
       "/co-loading?view=sailings&show=red&mine=1",
     ]);
     expect([toLookAtWords(1), toLookAtWords(2)]).toEqual(["1 sailing needs a look", "2 sailings need a look"]);
@@ -107,8 +107,8 @@ describe("the bell about a box (K5)", () => {
 describe("cancelled sailings on the board (Council Outlay 19, K14)", () => {
   const gone = (id: string, serviceId: string, more = {}) => ({ id, serviceId, name: id, departureDate: null, cancelledAt: "2027-01-03T08:00:00Z", byName: "Eva", reason: "Blank", notTold: 2, ...more }) as unknown as interfaces.CancelledSailing;
   const withGone = { ...board, cancelledToTell: [gone("a", "imp"), gone("b", "exp", { notTold: 0, toPutRight: 1 })] };
-  it("are shown with everything, under what needs a look, and those with customers to tell under that count", () => {
-    expect([null, "look", "told", "red"].map((show) => cancelledShown(withGone, show as BoardShow | null).map((s) => s.id))).toEqual([["a", "b"], ["a", "b"], ["a"], []]);
+  it("are shown with everything, under what needs a look, those with customers to tell under that count, and those to put right under the red marks", () => {
+    expect([null, "look", "told", "red"].map((show) => cancelledShown(withGone, show as BoardShow | null).map((s) => s.id))).toEqual([["a", "b"], ["a", "b"], ["a"], ["b"]]);
     expect(todayCounts(withGone, TODAY).find((c) => c.key === "told")!.n).toBe(5);
     expect(scopedBoard(withGone, { direction: "export", mineOf: null } as never).cancelledToTell!.map((s) => s.id)).toEqual(["b"]);
     expect(withGone.cancelledToTell.map(cancelledToDo)).toEqual(["2 customers to tell", "1 to put right by hand"]);

@@ -211,6 +211,16 @@ export class CoLoadingSailingLists extends CoLoadingSailingCargo {
     return [...kinds.values()];
   }
 
+  /** Whose shipments wait for a box of the service that stands for this Service Name, each customer once: they are coming, whatever they last sailed on. */
+  async waitingCustomersOf(serviceName: string, companyId: string): Promise<{ customer: string; customerId: string | null }[]> {
+    const own = serviceName.trim().toLowerCase();
+    if (!own) return [];
+    return db
+      .selectDistinct({ customer: shipmentTable.customer, customerId: shipmentTable.customerId })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), sql`${serviceNameKey()} = ${own}`, waitingForBox()));
+  }
+
   /**
    * The company's sailings, of every service, whose departure date falls between `from` and `to`
    * (YYYY-MM-DD, both counted): a month's departures (Owl Council 2, F10).

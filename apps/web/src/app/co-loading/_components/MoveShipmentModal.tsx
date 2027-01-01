@@ -155,7 +155,7 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, l
             </label>
             <div className="flex flex-col gap-1.5">
               <Checkbox checked={options.copyFacts} onChange={(e) => setOptions((o) => ({ ...o, copyFacts: e.target.checked }))}>
-                Write the new sailing&apos;s vessel, voyage, departure, cut-off and ETA to {several && several > 1 ? "the shipments" : "the shipment"}
+                Write the new sailing&apos;s vessel, voyage, departure and ETA to {several && several > 1 ? "the shipments" : "the shipment"}
               </Checkbox>
               <Checkbox checked={options.leaveMasterJob} onChange={(e) => setOptions((o) => ({ ...o, leaveMasterJob: e.target.checked }))}>
                 Take {several && several > 1 ? "them" : "it"} off this sailing&apos;s Master Job, if {several && several > 1 ? "they are" : "it is"} on it, with the old box&apos;s container, Master B/L, booking and dates - and its departure (ATD), as {several && several > 1 ? "they" : "it"} did not sail in it

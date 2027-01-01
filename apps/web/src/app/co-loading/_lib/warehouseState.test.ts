@@ -10,6 +10,7 @@ describe("the Warehouse column of Linked shipments", () => {
     expect(warehouseStateWords(state())).toBe("Received");
     expect(warehouseStateWords(state({ state: "at_gate" }))).toBe("At the gate");
     expect(warehouseStateWords(state({ state: "short", shortColli: 2 }))).toBe("Short · 2 colli");
+    expect(warehouseStateWords(state({ partExpected: true }))).toBe("Received · a part still to come");
     expect(warehouseStateWords(state({ state: "short" }))).toBe("Short");
     // A state this screen does not know yet is shown as it came, never dropped.
     expect(warehouseStateWords(state({ state: "quarantined" }))).toBe("quarantined");

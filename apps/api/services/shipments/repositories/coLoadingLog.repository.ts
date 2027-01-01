@@ -107,6 +107,7 @@ export const coLoadingLogRepository = {
         loadStateAt: links.loadStateAt,
         shortReason: links.shortReason,
         shortNote: links.shortNote,
+        loadedColli: links.loadedColli,
         toConfirm: links.toConfirm,
         estimatedArrival: shipmentTable.estimatedArrival,
         actualArrival: shipmentTable.actualArrival,
@@ -186,6 +187,7 @@ export const coLoadingLogRepository = {
         movedToSailingId: links.movedToSailingId,
         vessel: sailings.vessel,
         voyage: sailings.voyage,
+        toConfirm: links.toConfirm,
       })
       .from(links)
       .innerJoin(sailings, eq(sailings.id, links.sailingId))

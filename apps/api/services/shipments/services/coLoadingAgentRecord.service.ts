@@ -5,7 +5,7 @@ import { emailConfigured } from "../../../lib/email";
 import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import type { AgentRecordLine } from "../interfaces/interfaces";
-import { jobsWords, type ActKind } from "../lib/coLoadingAgentRecord";
+import { ANSWERED, agentWords, jobsWords, type ActKind } from "../lib/coLoadingAgentRecord";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentRecordRepository as repo, type Hearer, type NewAct } from "../repositories/coLoadingAgentRecord.repository";
@@ -46,7 +46,7 @@ const lineOf = (side: "agent" | "ours", act: Act, actor: Actor, byName: string):
 class CoLoadingAgentRecordService {
   /** Our answer to the agent, in the transaction that gives it. `by`: who answers, looked up before it. */
   async answered(tx: Tx, act: Omit<Act, "did">, actor: Actor, by: { name: string }): Promise<void> {
-    await repo.add(lineOf("ours", { ...act, did: "answered" }, actor, by.name), tx);
+    await repo.add(lineOf("ours", { ...act, did: ANSWERED }, actor, by.name), tx);
   }
 
   /** An answer that is nothing but that: `settle` gives it, and throws when what was asked no longer waits. */
@@ -99,15 +99,15 @@ class CoLoadingAgentRecordService {
     return service?.handlingAgentId ? { serviceId: service.id, agentCustomerId: service.handlingAgentId } : null;
   }
 
-  /** A sailing's record. To the agent, our people are not named: only that it was us. */
-  async ofSailing(sailingId: string, companyId: string, agentCustomerId: string | null): Promise<AgentRecordLine[]> {
+  /** A sailing's record. To the agent, our people are not named: only that it was us. `reader`: who reads it as the agent. */
+  async ofSailing(sailingId: string, companyId: string, agentCustomerId: string | null, reader?: { role: string }): Promise<AgentRecordLine[]> {
     const toAgent = agentCustomerId !== null;
     return (await repo.ofSailing(sailingId, companyId, agentCustomerId)).map((a) => ({
       id: a.id,
       at: a.at.toISOString(),
       side: a.side === "ours" ? "ours" : "agent",
       byName: toAgent && a.side === "ours" ? "" : a.byName,
-      text: toAgent ? a.agentText : a.text,
+      text: toAgent ? agentWords(a, reader) : a.text,
     }));
   }
 

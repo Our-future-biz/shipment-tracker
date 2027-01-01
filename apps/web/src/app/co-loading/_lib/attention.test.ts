@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilization } from "./boxUtilization";
-import { byCutoff, closingWarning, freeWords, lateSailingsFlag, linkScreeningWarning, onTheWater, sailingAttention, sailingPageAttention, sailingsAhead, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
+import { byCutoff, closingWarning, freeWords, lateSailingsFlag, linkScreeningWarning, onTheWater, sailingAttention, sailingListAttention, sailingPageAttention, sailingsAhead, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -388,5 +388,15 @@ describe("dangerous goods nobody named, and export cargo without its MRN (Counci
     expect(texts({ ...mrn, cutoffDate: "2027-01-02" })).toContain(said);
     expect(texts({ ...mrn, stage: "closed" })).toContain(said);
     expect(texts({ ...mrn, stage: "departed" })).not.toContain(said);
+  });
+});
+
+describe("the marks in a service's list of sailings (Council Outlay 19, T1)", () => {
+  it("are the board's, without what the row shows itself", () => {
+    const over = sailing({ cutoffDate: "2026-11-23", fill: fill({ volume: meter(120, "over") }), screening: { unscreened: 2, hits: 1 }, notTold: 1, toPutRight: 1, inHub: { missing: 2, of: 3 }, dangerous: 1 });
+    expect(sailingListAttention(over, TODAY).map((f) => f.key)).toEqual(["screening-hit", "put-right", "cutoff", "told"]);
+    expect(sailingListAttention(sailing(), TODAY)).toEqual([]);
+    expect(sailingListAttention(sailing({ stage: "departed", shortShipped: 1 }), TODAY)).toEqual(waterAttention(sailing({ stage: "departed", shortShipped: 1 }), TODAY));
+    expect(texts(sailingListAttention(sailing({ departureDate: "2026-11-20", cutoffDate: null }), TODAY))).toEqual(["Departure date passed, still open"]);
   });
 });

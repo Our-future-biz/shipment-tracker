@@ -145,11 +145,18 @@ export function loadMarkRefusal(stage: string, state: LoadState, isManager: bool
  * box and so out of its sanctions screening (owner's decision, 29 Dec 2026): on a sailing that has left, marking it
  * Loaded puts its parties aboard after the stage was judged, so with one that matched - or while the screening could not
  * be read - it is a manager's word, as letting the box leave with a match is (Test Council S2-Q2). So is linking one
- * as Loaded to a sailing that has left (`doing` "link"): taken off and linked anew, it went round the mark.
+ * as Loaded to a sailing that has left (`doing` "link"): taken off and linked anew, it went round the mark. What else holds
+ * the box from leaving - a party nobody screened, dangerous goods with no UN number and class (Council Outlay 19, C1, C4) -
+ * is a manager's word here too.
  */
-export function loadedWithMatchRefusal(stage: string, state: LoadState, isManager: boolean, screened: { hits: number; read: boolean } | null, doing: "mark" | "link" = "mark"): string | null {
+export function loadedWithMatchRefusal(stage: string, state: LoadState, isManager: boolean, screened: { hits: number; read: boolean; unscreened?: number; dangerousUnnamed?: number } | null, doing: "mark" | "link" = "mark"): string | null {
   if (state !== "loaded" || isManager || !stageHasLeft(stage) || !screened) return null;
   if (screened.hits > 0) return `A party on ${screened.hits === 1 ? "a shipment" : "shipments"} to ${doing} matched in sanctions screening: once the sailing is set to ${stageWords(stage)}, only managers and admins ${doing === "link" ? "link it as Loaded" : "mark it Loaded"}.`;
+  const open = [
+    (screened.unscreened ?? 0) > 0 && "a party on it was never screened",
+    (screened.dangerousUnnamed ?? 0) > 0 && "its dangerous goods have no UN number and class",
+  ].filter(Boolean);
+  if (screened.read && open.length > 0) return `Of ${doing === "link" ? "what you link" : "what you mark"}, ${open.join(" and ")}: once the sailing is set to ${stageWords(stage)}, only managers and admins ${doing === "link" ? "link it as Loaded" : "mark it Loaded"}.`;
   return screened.read ? null : `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager ${doing === "link" ? "links a shipment as Loaded to" : "marks a shipment Loaded on"} a sailing set to ${stageWords(stage)}.`;
 }
 

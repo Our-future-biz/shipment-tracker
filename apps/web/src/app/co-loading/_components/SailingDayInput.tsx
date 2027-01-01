@@ -4,7 +4,8 @@ interface SailingDayInputProps {
   label: string;
   value: string | null | undefined;
   disabled?: boolean;
-  onChange: (day: string) => void;
+  /** `part`: a day is being typed and is not complete yet; the field was not emptied. */
+  onChange: (day: string, part: boolean) => void;
   /** Whether the field was left with a part of a day in it (lib halfDayProblem). */
   onHalf: (half: boolean) => void;
   /** The dialog says so already. */
@@ -26,7 +27,9 @@ export function SailingDayInput({ label, value, disabled, onChange, onHalf, half
       allowClear
       onChange={(e) => {
         onHalf(false);
-        onChange(e.target.value);
+        // antd gives a copy of the field as the target, which knows nothing of a day typed in part: the field itself does.
+        const field = e.nativeEvent.target;
+        onChange(e.target.value, field instanceof HTMLInputElement && field.validity.badInput);
       }}
       onBlur={(e) => onHalf(e.target.validity.badInput)}
       onKeyDown={(e) => {

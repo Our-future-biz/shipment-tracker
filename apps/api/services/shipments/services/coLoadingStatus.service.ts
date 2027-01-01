@@ -6,9 +6,13 @@ import { LINK_AT_ONCE_MAX } from "../lib/coLoadingSailing";
 import { CANCELLED_STATUS, isCancelledStatus, SHIPMENT_STATUSES } from "../lib/fieldDefaults";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { coLoadingTodoService } from "./coLoadingTodo.service";
 import { shipmentService } from "./shipment.service";
 
 type Actor = { userID: string; companyID: string; role: string };
+
+/** What is kept "To put right by hand" of the shipments whose status was not set. */
+export const statusNotSet = (status: string, result: Pick<SailingStatusResult, "refused">): string[] => result.refused.map((r) => `${r.jobNumber}: the status "${status}" was not set - ${r.reason}`);
 
 // The status of several shipments of a box in one step (Council Outlay 19, K2, D3): picked by a person, never worked out.
 // Each is written through the shipment's own save, so its rules hold; one that refuses is named and the rest go on.
@@ -32,7 +36,9 @@ class CoLoadingStatusService {
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const own = (await repo.shipmentFacts(sailing.id, actor.companyID)).filter((s) => ids.has(s.id));
     if (own.length !== ids.size) throw APIError.notFound("A shipment is no longer on this sailing: no status was set. Read the list again.");
-    return this.write(own, picked, actor);
+    const result = await this.write(own, picked, actor);
+    await coLoadingTodoService.keep(sailing.id, statusNotSet(picked, result), actor);
+    return result;
   }
 
   /** The box's Loaded shipments, once it has left ("Departed"'s own choice). Never throws: the stage stands. */

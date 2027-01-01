@@ -70,6 +70,17 @@ export function severalRows(plan: SeveralPlan, first: string, step: number, coun
   });
 }
 
+/**
+ * The rows laid anew over the ones on the screen: a row somebody changed (`changed`, by its place) keeps what was typed in it.
+ * Another number of rows leaves it just as it is; another first departure or step (`moved`) moves its dates along.
+ */
+export function relaidRows(fresh: readonly SeveralRow[], now: readonly SeveralRow[], changed: ReadonlySet<number>, moved: boolean, today: string): SeveralRow[] {
+  return fresh.map((row, i) => {
+    const own = changed.has(i) ? now[i] : undefined;
+    return own ? (moved ? withDeparture(own, row.departureDate, today) : own) : row;
+  });
+}
+
 /** Another departure: its cut-offs move along, and a row still named by its week takes the week of the new day. */
 export function withDeparture(row: SeveralRow, departureDate: string | null, today: string): SeveralRow {
   if (!departureDate) return { ...row, departureDate };

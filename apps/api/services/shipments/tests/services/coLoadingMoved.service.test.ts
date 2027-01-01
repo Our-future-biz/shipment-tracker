@@ -4,6 +4,7 @@ const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf:
 const services = vi.hoisted(() => ({ requireOpen: vi.fn() }));
 const copies = vi.hoisted(() => ({ copy: vi.fn() }));
 const masterJob = vi.hoisted(() => ({ copyFacts: vi.fn() }));
+const todo = vi.hoisted(() => ({ keep: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -11,6 +12,7 @@ vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
+vi.mock("../../services/coLoadingTodo.service", () => ({ coLoadingTodoService: todo }));
 vi.mock("../../services/coLoadingCopy.service", () => ({ coLoadingCopyService: copies }));
 vi.mock("../../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: masterJob }));
 
@@ -47,11 +49,14 @@ describe("carrying a sailing's change", () => {
     masterJob.copyFacts.mockRejectedValue(APIError.permissionDenied("Ask its Person in Charge."));
     expect(await service.carry(SAILING, { shipmentIds: [A], masterJob: CHANGES, chat: false }, USER)).toMatchObject({ copied: 1, masterJob: { changed: false, reason: "Ask its Person in Charge." } });
     expect(chat.post).not.toHaveBeenCalled();
+    // Kept on the sailing, to be put right by hand.
+    expect(todo.keep).toHaveBeenCalledWith(SAILING, ["The Master Job does not have the sailing's new vessel and dates - Ask its Person in Charge."], USER);
   });
 
   it("names whose chat could not be written, and refuses a step with nothing ticked", async () => {
     chat.post.mockRejectedValue(new Error("down"));
     expect(await service.carry(SAILING, { shipmentIds: [A], chat: true }, USER)).toMatchObject({ told: 0, notTold: ["CZ1"] });
+    expect(todo.keep).toHaveBeenCalledWith(SAILING, [expect.stringContaining("CZ1: that the sailing moved could not be written in the chat")], USER);
     await expect(service.carry(SAILING, { shipmentIds: [], chat: true }, USER)).rejects.toMatchObject({ code: "invalid_argument" });
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coordinatorsProblem, datesChangedWords, holdReasonWords, jobsWords, loadedColliProblem, loadNoteOf, markWords, sentences, shortReasonProblem, shortReasonWords, stageWords } from "../lib/coLoadingAgentRecord";
+import { agentWords, boxMoneyHidden, coordinatorsProblem, datesChangedWords, holdReasonWords, jobsWords, loadedColliProblem, loadNoteOf, markWords, sentences, shortReasonProblem, shortReasonWords, stageWords } from "../lib/coLoadingAgentRecord";
 
 describe("what we and a handling agent tell each other", () => {
   it("asks for a reason of the list, and for words with Other", () => {
@@ -38,6 +38,16 @@ describe("what we and a handling agent tell each other", () => {
     expect(datesChangedWords(was, { ...was, cutoffDate: "2027-01-07", departureDate: "2027-01-10" })).toBe("Cut-off 05.01.2027 → 07.01.2027, departure none → 10.01.2027");
     expect(stageWords("open", null)).toBe("Open for cargo again");
     expect(stageWords("departed", "2027-01-05")).toBe("Departed on 05.01.2027");
+  });
+
+  it("names the amount of a charge for the box to the agent and our managers only", () => {
+    expect(["agent", "superadmin", "admin", "manager", "user", "warehouse", ""].map(boxMoneyHidden)).toEqual([false, false, false, false, true, true, true]);
+    const box = { did: "answered", shipmentIds: [], text: "Accepted the agent's charge: Storage", agentText: "Your charge is accepted: 250.00 EUR, Storage" };
+    expect(agentWords(box, { role: "user" })).toBe(box.text);
+    for (const reader of [undefined, { role: "agent" }, { role: "manager" }]) expect(agentWords(box, reader)).toBe(box.agentText);
+    // One for a shipment is a cost of the job, which our people read there.
+    expect(agentWords({ ...box, shipmentIds: ["s1"] }, { role: "user" })).toBe(box.agentText);
+    expect(agentWords({ ...box, did: "note" }, { role: "user" })).toBe(box.agentText);
   });
 
   it("takes as coordinators only the company's own people who work in the app", () => {

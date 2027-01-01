@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checklistProgress, hubDue, hubMark, missingInHub, redMarks } from "../lib/coLoadingToday";
+import { checklistProgress, hubDue, hubMark, hubState, missingInHub, redMarks } from "../lib/coLoadingToday";
 
 // The morning view's rules (Council Outlay 19, step 3).
 const TODAY = "2027-01-04";
@@ -17,6 +17,8 @@ describe("cargo not in the hub (K6)", () => {
     expect(shown("in_hub")).toEqual({ loadState: "in_hub", fromWarehouse: false });
     expect([shown("loaded", "expected"), shown("short_shipped", "received")].map((m) => m.loadState)).toEqual(["loaded", "short_shipped"]);
     expect(missingInHub([{ shipmentId: "a", counted: true, loadState: "in_hub" }], new Map([["a", "expected"]]))).toEqual({ missing: 1, of: 1 });
+    // Two deliveries, one of them still to come: not all of it is in.
+    expect([hubState({ state: "received", partExpected: true }), hubState({ state: "received" }), hubState(undefined)]).toEqual(["expected", "received", undefined]);
   });
 
   it("counts what is neither marked nor in our warehouse; cancelled and short-shipped cargo is not waited for", () => {

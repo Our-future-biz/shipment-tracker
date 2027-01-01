@@ -344,7 +344,7 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
                   Clear the actual departure {formatDate(sailing.departureDate ?? "")} where it is still that day: {back.toClear.join(", ")}
                 </Checkbox>
               )}
-              <span className="text-[12px] text-slate-500">The planned departure date and cut-off that leaving wrote over come back, unless they were changed since.</span>
+              <span className="text-[12px] text-slate-500">The planned departure date and cut-off that leaving wrote over come back, unless they were changed since. The shipments&apos; own Status stays as it is: change it on them where it no longer fits.</span>
               {back.kept && <span className="text-[12px] text-amber-800">{back.kept}</span>}
               {back.line && <span className="text-[12px] text-slate-500">{back.line}</span>}
               {back.failed && unreadLine}

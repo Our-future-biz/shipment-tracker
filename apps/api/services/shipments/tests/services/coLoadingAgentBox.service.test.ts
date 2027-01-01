@@ -13,6 +13,8 @@ vi.mock("../../repositories/coLoadingAgentBox.repository", () => ({ coLoadingAge
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
 vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { list: async () => [] } }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: {} }));
+vi.mock("../../services/masterJobBoxFollow", () => ({ countedHouses: vi.fn(async () => []) }));
+vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseVgmOf: vi.fn(async () => ({ shown: false, boxes: [] })) }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: async () => null } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));

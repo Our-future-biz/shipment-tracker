@@ -23,9 +23,10 @@ export function DeliverToSection({ service }: { service: { id: string; name: str
 
   const handleSave = async () => {
     try {
-      await save.mutateAsync({ deliverTo, expected: edited.shown.deliverTo });
+      const { service: kept } = await save.mutateAsync({ deliverTo, expected: edited.shown.deliverTo });
       message.success(deliverTo.trim() ? `Saved: where cargo for "${service.name}" is delivered` : `Booking confirmations of "${service.name}" no longer say where to deliver`);
-      edited.saved();
+      // As the server keeps it, without the spaces at its ends: the next save says it showed that.
+      edited.saved({ deliverTo: kept.deliverTo ?? "" });
     } catch (err) {
       message.error(apiErrorMessage(err));
       edited.refused(apiErrorMessage(err));

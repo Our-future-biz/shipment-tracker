@@ -14,7 +14,7 @@ import { coLoadingLogRepository as logRepo } from "../repositories/coLoadingLog.
 import { coLoadingSailingRepository as sailingRepo } from "../repositories/coLoadingSailing.repository";
 import { shipmentCustomerNoticeRepository as noticeRepo } from "../repositories/shipmentCustomerNotice.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
-import { masterJobArrivalsOf, toItem } from "./coLoadingSailingShared";
+import { masterJobArrivalsOf, sailingEtasOf, toItem } from "./coLoadingSailingShared";
 import { coLoadingServiceService } from "./coLoadingService.service";
 
 /** Who was told of a ticked shipment, where its message said so: its customer or its consignee, and the ETA it gave. */
@@ -43,8 +43,9 @@ class CoLoadingNoticesService {
    * The lists as they stand; the id of each shipment's latest notice of each kind, which a recording judged on this read
    * hands on (shipmentCustomerNotice.repository createForShipments); and the sailing's links they were read from.
    */
-  private async read(sailing: Pick<CoLoadingSailingRecord, "id" | "stage" | "departureDate" | "cutoffDate" | "cutoffTime">, companyId: string): Promise<{ lists: CustomerLists; hasSailed: boolean; latest: (kind: string) => Map<string, string>; links: { shipmentId: string; jobNumber: string; customer: string; customerId: string | null; consignee: string; consigneeId: string | null }[] }> {
-    const [stored, changes] = await Promise.all([logRepo.noticeLinks(sailing.id, companyId), logRepo.departureChangesOf([sailing.id], companyId)]);
+  private async read(sailing: CoLoadingSailingRecord, companyId: string): Promise<{ lists: CustomerLists; hasSailed: boolean; latest: (kind: string) => Map<string, string>; links: { shipmentId: string; jobNumber: string; customer: string; customerId: string | null; consignee: string; consigneeId: string | null; removedAt: Date | null; loadedColli: number | null }[] }> {
+    const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
+    const [stored, changes, etas] = await Promise.all([logRepo.noticeLinks(sailing.id, companyId), logRepo.departureChangesOf([sailing.id], companyId), sailingEtasOf([sailing], () => service, companyId)]);
     const links = stored.map((l) => ({ ...l, movedTo: [l.movedToVessel, l.movedToVoyage].filter(Boolean).join(" ") }));
     const notices = await noticeRepo.ofKinds([...new Set(links.map((l) => l.shipmentId))], NOTICE_KINDS_READ, companyId);
     const names = await userNamesOf(notices.map((n) => n.toldById));
@@ -52,7 +53,7 @@ class CoLoadingNoticesService {
     // Nobody is told a sailing has sailed before it has: the list opens with the stage Departed.
     const hasSailed = stageHasLeft(sailing.stage);
     return {
-      lists: customerLists(links, told, { departureDate: sailing.departureDate, hasSailed, changes, cutoffPassed: cutoffPassed(sailing, rightNow()) }, CANCELLED_STATUS),
+      lists: customerLists(links, told, { departureDate: sailing.departureDate, hasSailed, changes, eta: etas.get(sailing.id), cutoffPassed: cutoffPassed(sailing, rightNow()) }, CANCELLED_STATUS),
       hasSailed,
       // The latest first (ofKinds): the first of each shipment is its latest.
       latest: (kind) => new Map(notices.filter((n) => n.kind === kind).reverse().map((n) => [n.shipmentId, n.id])),
@@ -93,6 +94,7 @@ class CoLoadingNoticesService {
         const held = cargo.get(s.id);
         const { colli, weightKg, volumeCbm } = held ? boxFigures(held) : { colli: 0, weightKg: 0, volumeCbm: 0 };
         const row = rows.find((r) => r.shipmentId === s.id)!;
+        const inBox = kind === "sailed" ? links.find((l) => l.shipmentId === s.id && l.removedAt === null)?.loadedColli : null;
         return {
           shipmentId: s.id,
           jobNumber: s.jobNumber,
@@ -108,6 +110,9 @@ class CoLoadingNoticesService {
           actualArrival: s.actualArrival,
           etaWarehouse: s.etaWarehouse,
           sailingId: sailingOf.get(s.id) ?? null,
+          ...(inBox && inBox < colli ? { loadedColli: inBox } : {}),
+          ...(row.sailingCancelled ? { sailingCancelled: true as const } : {}),
+          ...(row.moved?.some((m) => m.what === "Departure") ? { departureMoved: true as const } : {}),
           seen: { ...(row.told ? { toldAt: row.told.at } : {}), ...(row.movedAt ? { movedAt: row.movedAt } : {}) },
         };
       }),

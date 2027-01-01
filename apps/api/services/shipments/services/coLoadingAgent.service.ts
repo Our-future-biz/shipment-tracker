@@ -128,7 +128,7 @@ class CoLoadingAgentService {
       masterJobArrivalsOf([row], () => service, companyId),
       bookingRepo.waitingOf([row.id], companyId),
       bookingRepo.answeredOf(row.id, agent, companyId),
-      coLoadingAgentRecordService.ofSailing(row.id, companyId, agent),
+      coLoadingAgentRecordService.ofSailing(row.id, companyId, agent, caller),
       wholeBoxShown(service, row.stage) ? repo.boxPapersOf(row.id, companyId) : null,
       boxes.detailsFor(row, service, companyId),
       boxes.arrivalFor(row, service, companyId),

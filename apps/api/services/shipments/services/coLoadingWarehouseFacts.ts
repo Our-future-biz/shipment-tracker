@@ -56,6 +56,7 @@ export async function warehouseStatesOf(shipmentIds: readonly string[]): Promise
         storage: s.storage,
         box: s.box ?? null,
         stillAtHub: s.stillAtHub === true,
+        ...(s.partExpected ? { partExpected: true as const } : {}),
         payment: s.payment,
         collection: s.collection,
       })),

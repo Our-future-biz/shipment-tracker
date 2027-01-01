@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { isLeaving } from "../lib/coLoadingLoadState";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord, type NewCoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
@@ -16,6 +16,9 @@ import { type LinkOutcome, LinkedMeanwhile, type MoveJudge, type MoveOutcome, ty
 import { CoLoadingSailingLists } from "./coLoadingSailingLists";
 export { type DepartureLinkRow, type LinkOutcome, type LinkedCargo, type MoveJudge, type MoveOutcome, type RemovalJudge, SLIPPED_DAYS, type SaidOfMark, type SailingChange, SailingChangedMeanwhile, type SailingShown, type WithinBox, endLeftBehind, heldLive, slippedSince } from "./coLoadingSailingShared";
 
+/** When a link was given the mark it has: kept where the mark stays the same and only what was said of it is put right. */
+const markedAt = (state: string, at: Date) => sql<Date>`CASE WHEN ${links.loadState} = ${state} THEN ${links.loadStateAt} ELSE ${at.toISOString()}::timestamptz END`;
+
 /** Nobody has said where a rest went: a mark given anew asks it anew (lib/coLoadingRest). */
 const NO_REST = { restDecision: "", restSailingId: null, restNote: "", restByName: "", restAt: null } as const;
 
@@ -31,7 +34,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
    */
   async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }, within?: WithinBox, said?: SaidOfMark): Promise<LinkOutcome> {
     try {
-      return await db.transaction(async (tx) => {
+      const outcome = await db.transaction(async (tx): Promise<LinkOutcome> => {
         const [now] = await heldLive(tx, [sailingId], companyId);
         if (!now) return "gone";
         await within?.(tx, now);
@@ -52,6 +55,9 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         if (loadState) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(rows.length), oldNote: "", newNote: loadState, reason: said?.words ?? "", changedById: by.id, changedByName: by.name });
         return "linked";
       });
+      // On a sailing, why it is not on the one its quote named says nothing any more: off this one again, it waits for its own reason.
+      if (outcome === "linked") await db.update(shipmentTable).set({ quotedSailingNote: "" }).where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), ne(shipmentTable.quotedSailingNote, "")));
+      return outcome;
     } catch (err) {
       if (err instanceof LinkedMeanwhile) return "taken";
       throw err;
@@ -125,7 +131,8 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
   /**
    * Marks where these shipments stand in the sailing's box (Owl Council 2, L1), all or none, with
    * who marked them, and records it in the sailing's changes. One that has the mark already keeps who
-   * set it and when, and is not recorded again. Under the sailing's lock (heldLive),
+   * set it and when, and is not recorded again; where only what was said of it is put right, it keeps the
+   * day it was marked: a customer told since then is told. Under the sailing's lock (heldLive),
    * as a link is: `judge` sees the sailing as it is then and throws to refuse - nothing is marked
    * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
@@ -148,7 +155,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
           other.length > 0
             ? await tx
                 .update(links)
-                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "", loadedColli: said?.loadedColli ?? null, ...NO_REST, updatedAt: at })
+                .set({ loadState: state, loadStateByName: by.name, loadStateAt: markedAt(state, at), shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "", loadedColli: said?.loadedColli ?? null, ...NO_REST, updatedAt: at })
                 .where(and(eq(links.companyId, companyId), inArray(links.id, other), isNull(links.deletedAt)))
                 .returning({ id: links.id })
             : [];

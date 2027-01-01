@@ -104,9 +104,10 @@ const minus = (ymd: string, days: number) => {
  * and else the one company that had that name before it was renamed: a name two companies had is neither's.
  * Only what sailed counts for a customer: a Short-shipped shipment gives no W/M, shipment or sailing (owner's decision, 31 Dec 2026).
  * The sailings still to come only say who is booked: a customer with a counted shipment on one is not missing, nor is one
- * whose cargo was left behind of a sailing of the last four weeks: it waits for the next one.
+ * whose cargo was left behind of a sailing of the last four weeks: it waits for the next one. Nor is one with a shipment on
+ * the service's waiting list (`waiting`), as after a cancelled sailing.
  */
-export function serviceFillers(sailings: readonly FillerSailing[], today: string, names: ReadonlyMap<string, string> = new Map(), companies: readonly NamedCompany[] = []): ServiceFillers {
+export function serviceFillers(sailings: readonly FillerSailing[], today: string, names: ReadonlyMap<string, string> = new Map(), companies: readonly NamedCompany[] = [], waiting: readonly { customer: string; customerId: string | null }[] = []): ServiceFillers {
   const left = sailings
     .filter((s) => sailingHasLeft({ stage: s.stage ?? "", departureDate: s.departureDate }, today))
     .filter((s) => s.stage === undefined || !boxNeverSailed(s.stage, s.rows.filter((r) => r.counted).length))
@@ -162,6 +163,7 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
             ? s.rows.filter((r) => r.counted && !aboard(r))
             : [],
       )
+      .concat(waiting.map((w) => ({ ...w, counted: true, freightTons: 0 })))
       .flatMap((r) => [r.customerId || companyTyped(r.customer) || "", typedKey(r.customer)]),
   );
   const customers = [...by]

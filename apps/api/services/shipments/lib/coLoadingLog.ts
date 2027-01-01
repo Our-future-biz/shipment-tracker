@@ -126,12 +126,12 @@ export interface HistoryLink {
 export function linkEntries(l: HistoryLink, afterLeaving = false): SailingHistoryEntry[] {
   const job = l.jobNumber || "A shipment";
   const entries: SailingHistoryEntry[] = [
-    { at: l.linkedAt.toISOString(), by: l.linkedByName, kind: "linked", text: l.linkedNote ? `${job} linked after the sailing ${afterLeaving ? "had left" : "was closed for cargo"}: ${l.linkedNote}` : `${job} linked` },
+    { at: l.linkedAt.toISOString(), by: l.linkedByName, kind: "linked", text: l.linkedNote ? `${job} linked after the sailing ${afterLeaving ? "had left" : "was closed for cargo or past its cut-off"}: ${l.linkedNote}` : `${job} linked` },
   ];
   if (!l.removedAt) return entries;
   const base = { at: l.removedAt.toISOString(), by: l.removedByName };
   if (l.removedReason === "moved") entries.push({ ...base, kind: "moved", text: `${job} moved to ${l.movedTo || "another sailing"}${l.removedNote ? `: ${l.removedNote}` : ""}` });
-  else if (l.removedReason === "cancelled") entries.push({ ...base, kind: "removed", text: `${job} sent to the waiting list: the sailing was cancelled` });
+  else if (l.removedReason === "cancelled") entries.push({ ...base, kind: "removed", text: `${job} taken off: the sailing was cancelled` });
   else if (l.removedReason === "shipment_deleted") entries.push({ ...base, kind: "removed", text: `${job} left the sailing: the shipment was deleted` });
   else entries.push({ ...base, kind: "removed", text: `${job} removed from the sailing${l.removedNote ? `: ${l.removedNote}` : ""}` });
   return entries;

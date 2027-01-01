@@ -258,8 +258,10 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "stage") return `Stage: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "note") return c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
-  // A handling agent's booking in the portal: the server keeps the whole sentence, without its money.
-  if (c.kind === "agent_booking") return c.newNote;
+  // A handling agent's booking in the portal, and where the rest of a part load went: the server keeps the whole sentence, without money.
+  if (c.kind === "agent_booking" || c.kind === "rest") return c.newNote;
+  if (c.kind === "screening") return `Sanctions screening as the box left: ${c.reason ?? ""}`;
+  if (c.kind === "cancelled") return `Sailing cancelled: ${c.newNote}`;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
   // A manager's "All invoices are in" of a box cost (Review 2 money M2): the cost and its invoices are in the notes.
   if (c.kind === "invoices_in") return c.newNote ? `"All invoices are in" ticked${c.oldNote ? " again" : ""} - ${c.newNote}` : `"All invoices are in" taken back - ${c.oldNote}`;
@@ -268,7 +270,10 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   // The sailing's own facts (Edit sailing): old and new words.
   const fact = SAILING_FACT_LABEL[c.kind];
   if (fact) return `${fact}: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
-  const what = `${BOX_COST_LABEL[c.kind as BoxCostKind]}${severalContainers ? ` of container ${c.containerNo}` : ""}`;
+  const cost: string | undefined = BOX_COST_LABEL[c.kind as BoxCostKind];
+  // A kind this page does not know yet, from a newer API: its own words, never a cost without a name.
+  if (!cost) return c.newNote || "A change of the sailing";
+  const what = `${cost}${severalContainers ? ` of container ${c.containerNo}` : ""}`;
   const parts: string[] = [];
   const amountChanged = c.oldAmount !== c.newAmount || (c.newAmount !== null && c.oldCurrency !== c.newCurrency);
   if (amountChanged) parts.push(`${boxCostWords(c.oldAmount, c.oldCurrency)} → ${boxCostWords(c.newAmount, c.newCurrency)}`);
@@ -277,6 +282,9 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   const why = c.reason ? ` - after departure: ${c.reason}` : "";
   return `${what}: ${parts.join(", ") || `${boxCostWords(c.newAmount, c.newCurrency)} confirmed as it was`}${why}`;
 }
+
+/** Of the record, what is about the box costs themselves: the record keeps the sailing's own changes too (its stage, its dates), which its history says. */
+export const boxCostChangesOnly = (changes: readonly BoxCostChange[]): BoxCostChange[] => changes.filter((c) => c.containerNo > 0 || c.kind === "invoices_in" || c.kind === "costs_checked");
 
 /** A mark on a shipment's row: a few words, with the whole sentence to hover. */
 export interface EarningsNote {

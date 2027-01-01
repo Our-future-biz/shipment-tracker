@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { belowFloorMark, invoicedProfit, estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, unvaluedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
+import { belowFloorMark, invoicedProfit, estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, unvaluedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, boxCostChangesOnly, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
 // The server's own reading of a sailing's profit (shipments lib/coLoadingEarnings): pure, so it runs here
 // beside the header's copy, and the two cannot drift apart unseen.
 import { earningsCells, earningsFileName, earningsSheet } from "./earningsSheet";
@@ -216,6 +216,14 @@ describe("box costs in words", () => {
     const marked = (newNote: string, newAmount: number) => change({ containerNo: 0, kind: "load_state", oldAmount: null, oldCurrency: "", newAmount, newCurrency: "", newNote });
     expect(changeWords(marked("loaded", 12), false)).toBe("12 shipments marked Loaded");
     expect(changeWords(marked("short_shipped", 1), true)).toBe("1 shipment marked Short-shipped");
+    // The sailing's own lines of Council Outlay 19, and one of a newer API: never a cost without a name.
+    const own = (more: Partial<BoxCostChange>) => change({ containerNo: 0, oldAmount: null, oldCurrency: "", newAmount: null, newCurrency: "", ...more });
+    expect(changeWords(own({ kind: "rest", newNote: "4 colli of CZ1: on WEEK 3" }), false)).toBe("4 colli of CZ1: on WEEK 3");
+    expect(changeWords(own({ kind: "screening", reason: "Beta: Clear" }), false)).toBe("Sanctions screening as the box left: Beta: Clear");
+    expect(changeWords(own({ kind: "cancelled", newNote: "Blank sailing" }), false)).toBe("Sailing cancelled: Blank sailing");
+    expect(changeWords(own({ kind: "later" as never }), false)).toBe("A change of the sailing");
+    // A cancelled sailing's card lists the costs alone: its history says the rest.
+    expect(boxCostChangesOnly([change({ id: "a" }), own({ id: "b", kind: "stage" }), own({ id: "c", kind: "invoices_in" }), own({ id: "d", kind: "cancelled" })]).map((c) => c.id)).toEqual(["a", "c"]);
   });
 });
 

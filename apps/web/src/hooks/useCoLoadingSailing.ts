@@ -7,7 +7,7 @@ import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { isUuid } from "@/lib/uuid";
 import { invalidateMasterJobViews } from "./useShipments";
-import { BOARD_KEY, LIST_KEY, PAGE_REFRESH_MS, afterMark, afterSailingLogWrite, invalidateAfterSailingLinks, invalidateCoLoadingScreening, refreshFailed, sailingKey } from "./coLoadingKeys";
+import { BOARD_KEY, LIST_KEY, invalidateBoard, PAGE_REFRESH_MS, afterMark, afterSailingLogWrite, invalidateAfterSailingLinks, invalidateCoLoadingScreening, refreshFailed, sailingKey } from "./coLoadingKeys";
 
 /** What a move to another sailing may take with it (Owl Council 2, L4): the new sailing's vessel and dates on the shipments, and off the old sailing's Master Job. */
 export interface RollOptions {
@@ -227,7 +227,7 @@ export function useSailingRemove(id: string) {
 export function afterSailingRemoved(qc: QueryClient, id: string) {
   qc.removeQueries({ queryKey: sailingKey(id), type: "inactive" });
   void qc.invalidateQueries({ queryKey: sailingKey(id), refetchType: "none" });
-  void qc.invalidateQueries({ queryKey: BOARD_KEY });
+  void invalidateBoard(qc);
   return qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] });
 }
 
@@ -296,7 +296,7 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
 /**
  * The sailing a shipment is on now, as its page's header (ShipmentSailingChip) has read it: taken
  * from that read and never asked for again here (`enabled: false`), so a dialog of the page adds no
- * request. `isRead`: false while nothing has read it; read with no sailing, the shipment is on none.
+ * request. `isRead`: false while nothing has read it; read with no sailing, the shipment is on none - `takenOff` is then the one it was on last.
  */
 export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: string | null; freightMode?: string | null; loadType?: string | null }) {
   const query = useQuery({
@@ -304,7 +304,7 @@ export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: s
     queryFn: () => api.shipments.coLoadingShipmentSailing(shipment.id),
     enabled: false,
   });
-  return { sailing: query.data?.on ?? null, isRead: !!query.data };
+  return { sailing: query.data?.on ?? null, takenOff: query.data?.takenOff ?? null, isRead: !!query.data };
 }
 
 /** What is to be put right by hand on a sailing (Council Outlay 19, T2): what its steps could not write, each ticked once it is done. Its count stands on the sailing, its lists and the board. */
@@ -316,7 +316,7 @@ export function useSailingTodos(id: string) {
     mutationFn: (input: { todoId: string; done: boolean }) => api.shipments.coLoadingSailingTodoDone(id, input.todoId, { done: input.done }),
     onSuccess: ({ data }) => {
       qc.setQueryData(key, data);
-      return Promise.all([qc.invalidateQueries({ queryKey: sailingKey(id), exact: true }), qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }), qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true })]);
+      return Promise.all([qc.invalidateQueries({ queryKey: sailingKey(id), exact: true }), qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }), invalidateBoard(qc)]);
     },
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });

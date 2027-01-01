@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { db } from "../../db/db";
+import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { coLoadingChangeRepository as history } from "../../repositories/coLoadingChange.repository";
 import { coLoadingLogRepository as logRepo } from "../../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository as repo } from "../../repositories/coLoadingSailing.repository";
@@ -66,12 +67,49 @@ describe("the rest of a shipment loaded in part", () => {
     expect((await repo.boxShipments(s.id, companyId))[0]!.rest).toMatchObject({ restDecision: "sailing", restSailingId: next.id, restSailing: "WEEK 52", restNote: "n", restByName: "Jana Nová" });
     expect(await repo.restsSaidFor(next.id, companyId)).toMatchObject([{ jobNumber: "CZ1", loadedColli: 6, fromSailingId: s.id, vessel: "WEEK 51" }]);
     expect(await repo.restsSaidFor(next.id, randomUUID())).toEqual([]);
+    // A cancelled shipment sends no rest.
+    await db.update(shipmentTable).set({ status: CANCELLED_STATUS }).where(eq(shipmentTable.id, shipment.id));
+    expect(await repo.restsSaidFor(next.id, companyId)).toEqual([]);
+    await db.update(shipmentTable).set({ status: "Booked" }).where(eq(shipmentTable.id, shipment.id));
     expect((await logRepo.sailingChanges(s.id, companyId)).map((c) => [c.kind, c.newNote])).toEqual([["rest", "words WEEK 52"]]);
     await repo.cancelJudged(next.id, companyId, JANA, "x", ok);
     expect((await repo.boxShipments(s.id, companyId))[0]!.rest?.restSailing ?? null).toBeNull();
     expect(await say("", null)).toBe(true);
     const [link] = await db.select().from(links).where(and(eq(links.companyId, companyId), eq(links.shipmentId, shipment.id)));
     expect(link).toMatchObject({ restDecision: "", restSailingId: null, restNote: "", restAt: null });
+  });
+});
+
+describe("a mark of the cargo", () => {
+  it("keeps the day it was given while only what was said of it is put right", async () => {
+    const companyId = randomUUID();
+    const [s, shipment] = [await newSailing(companyId, randomUUID()), await newShipment(companyId)];
+    await db.insert(links).values({ companyId, sailingId: s.id, shipmentId: shipment.id });
+    const given = async () => (await db.select().from(links).where(eq(links.shipmentId, shipment.id)))[0]!;
+    await repo.setLoadStates(s.id, [shipment.id], companyId, "short_shipped", JANA, undefined, undefined, { shortReason: "no_space", shortNote: "", loadedColli: null, words: "" });
+    const first = await given();
+    await repo.setLoadStates(s.id, [shipment.id], companyId, "short_shipped", JANA, undefined, undefined, { shortReason: "late", shortNote: "truck", loadedColli: null, words: "" });
+    expect(await given()).toMatchObject({ shortReason: "late", shortNote: "truck", loadStateAt: first.loadStateAt });
+    await repo.setLoadStates(s.id, [shipment.id], companyId, "loaded", JANA);
+    expect((await given()).loadStateAt!.getTime()).toBeGreaterThan(first.loadStateAt!.getTime());
+  });
+});
+
+describe("who waits, and where a shipment was last", () => {
+  it("names the customers on a service's waiting list, and the sailing a shipment came off last", async () => {
+    const companyId = randomUUID();
+    const make = async (customer: string, serviceName: string, company = companyId) => (await db.insert(shipmentTable).values({ companyId: company, jobNumber: `CZ${Math.random()}`, customer, serviceName, freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Import" }).returning())[0]!;
+    const [waits, sails] = [await make("Alfa", "ISHA "), await make("Beta", "isha")];
+    await make("Gama", "other");
+    await make("Delta", "ISHA", randomUUID());
+    const sailing = await newSailing(companyId, randomUUID());
+    await db.insert(links).values({ companyId, sailingId: sailing.id, shipmentId: sails.id });
+    expect(await repo.waitingCustomersOf("Isha", companyId)).toEqual([{ customer: "Alfa", customerId: null }]);
+    expect(await repo.waitingCustomersOf(" ", companyId)).toEqual([]);
+    expect(await repo.lastOffOf(waits.id, companyId)).toBeNull();
+    await repo.unlinkMany(sailing.id, [sails.id], companyId, JANA, () => "Blank sailing", "cancelled");
+    expect(await repo.lastOffOf(sails.id, companyId)).toEqual({ vessel: "WEEK 51", voyage: "", removedReason: "cancelled" });
+    expect(await repo.lastOffOf(sails.id, randomUUID())).toBeNull();
   });
 });
 

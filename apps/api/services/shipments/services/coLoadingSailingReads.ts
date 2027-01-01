@@ -30,13 +30,13 @@ import { sailingScreening, type SailingScreening, type ShipmentParties } from ".
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
 import { boxStripped, warehouseStatesOf } from "./coLoadingWarehouseFacts";
 import { agentWaitingOf, checklistsOf, inHubOf } from "./coLoadingToday";
-import { hubMark, toComeIn } from "../lib/coLoadingToday";
+import { hubMark, hubState, toComeIn } from "../lib/coLoadingToday";
 import { customsFactsOf } from "../lib/coLoadingCustoms";
 import { missingDocumentTypes, SAFETY_PAPERWORK_TYPES } from "../lib/requiredDocuments";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
-import { NAMES_AT_ONCE, type Transit, boardMarks, fillOf, masterJobArrivalsOf, perContainerOf, shortFill, toItem, toPutRightOf, today, todayMarks } from "./coLoadingSailingShared";
+import { NAMES_AT_ONCE, type Transit, boardMarks, fillOf, masterJobArrivalsOf, perContainerOf, sailingEtasOf, shortFill, toItem, toPutRightOf, today, todayMarks } from "./coLoadingSailingShared";
 
 /** Two days in order, one that is not known last. */
 const byDay = (a: string | null, b: string | null): number => (a ?? "9999").localeCompare(b ?? "9999");
@@ -52,16 +52,19 @@ export class CoLoadingSailingReads {
     // Each sailing with how full its box is, so every open box is seen on the one list.
     const [cargo, planningPct, arrivals] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId)]);
     const boxes = new Map(rows.map((r) => [r.id, fillOf(r, service, planningPct, cargo.get(r.id) ?? [], waiting.get(r.id)?.inBox)]));
-    // What is overdue and which container is over a limit of its own, as the board says it (Council Outlay 19, K13, W5).
-    const [perContainer, checklists] = await Promise.all([
+    // What is overdue, which container is over a limit of its own, whose party matched, what is not in the hub and who is not told, as the board says it (Council Outlay 19, K13, W5).
+    const [telling, screening, inHub, perContainer, checklists] = await Promise.all([
+      this.tellingOf(rows, companyId, [service]),
+      this.screeningMarksOf(rows, companyId),
+      inHubOf(rows.map((r) => ({ ...r, direction: service.direction, rows: boxes.get(r.id)!.rows }))),
       perContainerOf(rows.map((r) => ({ sailing: r, service, rows: boxes.get(r.id)!.rows })), planningPct, companyId),
       checklistsOf(rows.map((r) => ({ ...toItem(r, service), ...arrivals.get(r.id), direction: service.direction })), companyId),
     ]);
     const data = rows.map((r) => {
       const box = boxes.get(r.id)!;
       const agentBookings = waiting.get(r.id)?.toAnswer ?? 0;
-      // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
-      return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null, toPutRight), ...(agentBookings > 0 ? { agentBookings } : {}), ...todayMarks(r.id, null, checklists), fill: shortFill(box, perContainer.get(r.id)) };
+      const parties = screening.get(r.id);
+      return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, telling, toPutRight), ...(agentBookings > 0 ? { agentBookings } : {}), ...todayMarks(r.id, inHub, checklists), ...(parties ? { screening: parties } : {}), fill: shortFill(box, perContainer.get(r.id)) };
     });
     return { data, older };
   }
@@ -111,7 +114,7 @@ export class CoLoadingSailingReads {
       tolerancePct: warehouse.tolerancePct,
       rows: box.rows.map((r) => {
         // Our own warehouse is where an export box is packed: an import one is packed abroad, so only the marks tell (Council Outlay 19, K6, W3).
-        const mark = hubMark(r.loadState, service.direction === "export" ? stateOf.get(r.shipmentId)?.state : undefined);
+        const mark = hubMark(r.loadState, service.direction === "export" ? hubState(stateOf.get(r.shipmentId)) : undefined);
         const missing = toComeIn(r) && mark.loadState === "booked" && (service.direction !== "export" || warehouse.shown);
         // Its customs facts, and the safety papers dangerous goods still lack (Council Outlay 19, C4, C5); neither while the files were not read.
         const files = papers?.get(r.shipmentId) ?? [];
@@ -317,12 +320,12 @@ export class CoLoadingSailingReads {
     const [toPutRight, cargo, telling, screening, arrivals, booked, agentWaiting, cancelledToTell] = await Promise.all([
       toPutRightOf(all, companyId),
       repo.boxShipmentsOf(all.map((c) => c.id), companyId),
-      this.tellingOf(all, companyId),
+      this.tellingOf(all, companyId, services),
       this.screeningMarksOf(all, companyId),
       masterJobArrivalsOf(all, serviceOf, companyId),
       waitingInBoxes(all, companyId),
       agentWaitingOf(companyId),
-      this.cancelledToTell(services.map((s) => s.id), companyId),
+      this.cancelledToTell(services, companyId),
     ]);
     const checklists = await checklistsOf(all.map((c) => ({ ...toItem(c, serviceOf(c)), ...arrivals.get(c.id), direction: serviceOf(c)?.direction ?? "" })), companyId);
     const boxes = new Map(all.flatMap((c) => {
@@ -390,8 +393,8 @@ export class CoLoadingSailingReads {
   }
 
   /** Cancelled sailings as the lists name them, each with how many of its customers are still to tell and what is to be put right by hand on it. */
-  async cancelledItems(rows: readonly CoLoadingSailingRecord[], companyId: string): Promise<CancelledSailing[]> {
-    const [telling, toPutRight] = await Promise.all([this.tellingOf(rows, companyId), toPutRightOf(rows, companyId)]);
+  async cancelledItems(rows: readonly CoLoadingSailingRecord[], companyId: string, services: readonly CoLoadingServiceItem[] = []): Promise<CancelledSailing[]> {
+    const [telling, toPutRight] = await Promise.all([this.tellingOf(rows, companyId, services), toPutRightOf(rows, companyId)]);
     return rows.map((r) => ({
       id: r.id,
       serviceId: r.serviceId,
@@ -407,10 +410,10 @@ export class CoLoadingSailingReads {
   }
 
   /** The sailings cancelled in the last CANCELLED_ON_BOARD_DAYS with somebody still to tell or something to put right: they are off the board, that is not. */
-  private async cancelledToTell(serviceIds: string[], companyId: string): Promise<CancelledSailing[]> {
+  private async cancelledToTell(services: readonly CoLoadingServiceItem[], companyId: string): Promise<CancelledSailing[]> {
     const since = new Date(Date.now() - CANCELLED_ON_BOARD_DAYS * 86_400_000);
-    const rows = await repo.cancelledOf(serviceIds, companyId, CANCELLED_SHOWN, since);
-    return rows.length === 0 ? [] : (await this.cancelledItems(rows, companyId)).filter((c) => (c.notTold ?? 0) > 0 || (c.toPutRight ?? 0) > 0);
+    const rows = await repo.cancelledOf(services.map((s) => s.id), companyId, CANCELLED_SHOWN, since);
+    return rows.length === 0 ? [] : (await this.cancelledItems(rows, companyId, services)).filter((c) => (c.notTold ?? 0) > 0 || (c.toPutRight ?? 0) > 0);
   }
 
   /**
@@ -419,11 +422,18 @@ export class CoLoadingSailingReads {
    * sailing's own "Customers to tell" does, for all of them in a few reads. Null when it could not
    * be read: the board, and a sailing's own page, then show no such mark rather than a 0.
    */
-  private async tellingOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { notTold: number; toConfirm: number }> | null> {
+  private async tellingOf(sailings: readonly CoLoadingSailingRecord[], companyId: string, services: readonly CoLoadingServiceItem[] = []): Promise<Map<string, { notTold: number; toConfirm: number }> | null> {
     if (sailings.length === 0) return new Map();
     try {
       const sailingIds = sailings.map((s) => s.id);
-      const [links, changes] = await Promise.all([coLoadingLogRepository.noticeLinksOf(sailingIds, companyId), coLoadingLogRepository.departureChangesOf(sailingIds, companyId)]);
+      // `services`: those the caller has read already.
+      const unread = [...new Set(sailings.map((s) => s.serviceId))].filter((id) => !services.some((s) => s.id === id));
+      const known = new Map([...services, ...(await Promise.all(unread.map((id) => this.serviceOrNone(id, companyId))))].flatMap((s) => (s ? [[s.id, s] as const] : [])));
+      const [links, changes, etas] = await Promise.all([
+        coLoadingLogRepository.noticeLinksOf(sailingIds, companyId),
+        coLoadingLogRepository.departureChangesOf(sailingIds, companyId),
+        sailingEtasOf(sailings, (r) => known.get(r.serviceId), companyId),
+      ]);
       const now = rightNow();
       const notices = await shipmentCustomerNoticeRepository.ofKinds([...new Set(links.map((l) => l.shipmentId))], NOTICE_KINDS_READ, companyId);
       const told = notices.map((n) => ({ shipmentId: n.shipmentId, kind: n.kind, toldAt: n.createdAt, toldByName: "", channel: n.channel, etaPod: n.etaPod }));
@@ -431,7 +441,7 @@ export class CoLoadingSailingReads {
         sailings.map((s) => {
           const hasSailed = stageHasLeft(s.stage);
           const own = links.filter((l) => l.sailingId === s.id).map((l) => ({ ...l, movedTo: "" }));
-          const lists = customerLists(own, told, { departureDate: s.departureDate, hasSailed, changes: changes.filter((c) => c.sailingId === s.id), cutoffPassed: cutoffPassed(s, now) }, CANCELLED_STATUS);
+          const lists = customerLists(own, told, { departureDate: s.departureDate, hasSailed, changes: changes.filter((c) => c.sailingId === s.id), eta: etas.get(s.id), cutoffPassed: cutoffPassed(s, now) }, CANCELLED_STATUS);
           return [s.id, { notTold: notToldCount(lists, hasSailed), toConfirm: toConfirmCount(lists) }];
         }),
       );
@@ -524,8 +534,10 @@ export class CoLoadingSailingReads {
     // Its parties' screening for the mark beside its sailing (Test Council S2-Q2), read with it, where Co-Loading is for it.
     const screening = on || services.length > 0 ? await this.partiesScreeningOf([shipment.id], companyId) : null;
     const mine = screening?.byShipment.get(shipment.id);
+    const off = on ? null : await repo.lastOffOf(shipment.id, companyId);
     return {
       on: on && onService ? { ...withFill(on, onService), serviceClosed: onService.closedAt !== null } : null,
+      ...(off ? { takenOff: { vessel: off.vessel, voyage: off.voyage, cancelled: off.removedReason === "cancelled" } } : {}),
       services: services.map((s) => ({ id: s.id, name: s.name })),
       coming: coming.flatMap((c) => {
         const service = offered.find((s) => s.id === c.serviceId);

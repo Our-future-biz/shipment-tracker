@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const clients = vi.hoisted(() => ({ shipments: { _internalCoLoadingSailingsOf: vi.fn() }, loadingPlanner: { _internalSailingBoxPlan: vi.fn() } }));
 const repos = vi.hoisted(() => ({ findById: vi.fn(), listForContainers: vi.fn(), findByIdsAny: vi.fn() }));
 vi.mock("~encore/clients", () => ({ ...clients, invoicing: {}, auth: {}, customers: {} }));
-vi.mock("../repositories/container.repository", async (original) => ({ ...(await original<object>()), containerRepository: { findById: repos.findById } }));
-vi.mock("../repositories/containerPosition.repository", async (original) => ({ ...(await original<object>()), containerPositionRepository: { listForContainers: repos.listForContainers } }));
+vi.mock("../repositories/warehouseRecords.repository", async (original) => ({ ...(await original<object>()), containerRepository: { findById: repos.findById }, containerPositionRepository: { listForContainers: repos.listForContainers } }));
 vi.mock("../repositories/gateMovement.repository", async (original) => ({ ...(await original<object>()), gateMovementRepository: { findByIdsAny: repos.findByIdsAny } }));
 
 import { containerService } from "../services/container.service";
@@ -27,6 +26,18 @@ describe("a container's loading plan", () => {
     expect(await containerService.loadingPlan(BOX, COMPANY)).toEqual({ containerId: BOX, number: "MSKU1234565", equipment: "40' HC", onSailing: true, box: PLAN });
     expect(repos.findById).toHaveBeenCalledWith(BOX, COMPANY);
     expect(clients.loadingPlanner._internalSailingBoxPlan).toHaveBeenCalledWith({ sailingIds: [SAILING] });
+  });
+
+  it("is the one of the sailing most houses are on: one rolled on brings no other sailing's plan, and with no such sailing none is shown", async () => {
+    const on = (shipmentId: string, sailingId: string) => ({ shipmentId, sailingId, serviceId: "s", name: sailingId });
+    const sailings = [on(JOB, SAILING), on("j2", SAILING), on("j3", "other")];
+    repos.findByIdsAny.mockResolvedValue(sailings.map((s) => ({ shipmentId: s.shipmentId, deletedAt: null })));
+    clients.shipments._internalCoLoadingSailingsOf.mockResolvedValue({ sailings });
+    expect(await containerService.loadingPlan(BOX, COMPANY)).toMatchObject({ onSailing: true, box: PLAN });
+    expect(clients.loadingPlanner._internalSailingBoxPlan.mock.calls).toEqual([[{ sailingIds: [SAILING] }]]);
+    clients.shipments._internalCoLoadingSailingsOf.mockResolvedValue({ sailings: [sailings[0], sailings[2]] });
+    expect(await containerService.loadingPlan(BOX, COMPANY)).toMatchObject({ onSailing: true, severalSailings: true, box: null });
+    expect(clients.loadingPlanner._internalSailingBoxPlan).toHaveBeenCalledTimes(1);
   });
 
   it("says there is none to look for without a sailing, and is not found for another company's box", async () => {

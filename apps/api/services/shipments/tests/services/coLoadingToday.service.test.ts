@@ -15,7 +15,8 @@ vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSett
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: sailings }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 
-import { BOARD_KEPT_MS, coLoadingLookService as look, forgetBoards } from "../../services/coLoadingLook.service";
+import { BOARD_KEPT_MS, forgetBoard, forgetBoards } from "../../services/coLoadingBoardKept";
+import { coLoadingLookService as look } from "../../services/coLoadingLook.service";
 import { agentWaitingOf, checklistsOf, inHubOf } from "../../services/coLoadingToday";
 
 const TODAY = "2027-01-04";
@@ -64,6 +65,16 @@ describe("the bell about a box (K5)", () => {
     expect(await look.forBell(USER)).toEqual({ count: 1, sailings: [{ sailingId: "1", serviceId: "s1", sailing: "WEEK 1", service: "s1", marks: ["Departure date passed, still open"] }] });
     expect((await look.forBell({ ...USER, userID: "u9", role: "manager" })).count).toBe(2);
     expect(sailings.board).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a cancelled sailing with something to put right by hand, and forgets the kept board once a sailing changed", async () => {
+    services.list.mockResolvedValue([{ id: "s1", name: "Import", coordinatorIds: ["u1"] }, { id: "s2", name: "Export", coordinatorIds: [] }]);
+    const gone = (id: string, serviceId: string, toPutRight: number) => ({ id, serviceId, name: `WEEK ${id}`, toPutRight, notTold: 1 });
+    sailings.board.mockResolvedValue({ sailings: [], onTheWater: [], cancelledToTell: [gone("7", "s1", 2), gone("8", "s1", 0), gone("9", "s2", 1)] });
+    expect(await look.forBell(USER)).toEqual({ count: 1, sailings: [{ sailingId: "7", serviceId: "s1", sailing: "WEEK 7", service: "Import", marks: ["Cancelled, 2 to put right by hand"] }] });
+    sailings.board.mockResolvedValue({ sailings: [], onTheWater: [] });
+    forgetBoard("c");
+    expect((await look.forBell(USER)).count).toBe(0);
   });
 
   it("keeps the board for a short while, company by company, and never a failed read", async () => {

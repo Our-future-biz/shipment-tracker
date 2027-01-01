@@ -232,7 +232,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
         subtitle={
           picking === "putOn"
             ? "The ticked shipments of this sailing. Untick one to leave it off for now."
-            : "A new Master Job with the ticked shipments. It starts with what they agree on, and with the sailing's vessel, voyage, departure and cut-off."
+            : "A new Master Job with the ticked shipments. It starts with what they agree on, and with the sailing's vessel, voyage and departure."
         }
         footer={
           <div className="flex justify-end gap-2">
