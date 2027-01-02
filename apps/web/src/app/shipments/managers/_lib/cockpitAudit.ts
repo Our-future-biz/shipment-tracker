@@ -21,7 +21,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   ata_atd_changed: "ATA / ATD corrected",
   warehouse_received_moved: "Warehouse Received moved later or cleared",
   handled_by_changed: "Handled By or Holiday Cover changed",
-  handed_over: "Jobs handed over by a manager",
+  handed_over: "Jobs and master jobs handed over by a manager",
   cutoff_dismissed: "Missed cut-offs dismissed",
   requests_decided: "Document and Customs Office requests decided",
   release_requests_decided: "Release requests decided",

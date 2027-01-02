@@ -20,7 +20,7 @@ function byShipment<T extends { shipmentId: string }>(rows: T[]): Map<string, T[
   return out;
 }
 
-type MasterJobHouseMoney = Omit<MasterJobResultHouse, "jobNumber" | "cancelled" | "billed">;
+type MasterJobHouseMoney = Omit<MasterJobResultHouse, "jobNumber" | "cancelled" | "leftBehind" | "billed">;
 
 class JobCostTotalsService {
   /**

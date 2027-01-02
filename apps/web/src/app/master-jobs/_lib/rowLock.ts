@@ -80,7 +80,10 @@ export function lockOnEnter(close: () => void) {
     if (e.key !== "Enter") return;
     const field = e.target as HTMLElement;
     // Enter in a select picks an option, and on an icon or a link does what it says; it does not lock the row.
-    if (field.closest(".ant-select, button, a")) return;
+    if (field.closest("button, a")) return;
+    const select = field.closest(".ant-select");
+    // A text with suggestions (the Vendor) is as any other text while its list is closed.
+    if (select && !select.matches(".ant-select-auto-complete:not(.ant-select-open)")) return;
     field.blur?.();
     close();
   };

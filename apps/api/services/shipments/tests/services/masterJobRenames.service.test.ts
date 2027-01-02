@@ -41,7 +41,7 @@ describe("a corrected container number", () => {
   it("is sent as who corrected it, under the change's own id, and as the app once they left", async () => {
     await deliverContainerRenames("mj1");
     expect(outbox.claimDue).toHaveBeenCalledWith(expect.any(Number), "mj1");
-    expect(renameCosts).toHaveBeenCalledExactlyOnceWith({ companyId: "c1", masterJobId: "mj1", changeId: "change-1", correctedAt: "2026-12-30T08:00:00.000Z", renames: row.renames }, { authData: JAN });
+    expect(renameCosts).toHaveBeenCalledExactlyOnceWith({ masterJobId: "mj1", changeId: "change-1", correctedAt: "2026-12-30T08:00:00.000Z", renames: row.renames }, { authData: JAN });
     expect(outbox.markSent).toHaveBeenCalledWith("change-1", 1);
     vi.mocked(actingAuthNow).mockRejectedValue(APIError.permissionDenied("gone"));
     outbox.claimDue.mockResolvedValueOnce([row]);

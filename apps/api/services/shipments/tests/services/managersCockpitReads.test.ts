@@ -66,6 +66,7 @@ vi.mock("../../repositories/customsOfficeRequest.repository", () => ({ customsOf
 vi.mock("../../repositories/shipmentImportInstruction.repository", () => ({ shipmentImportInstructionRepository: db.repository("importInstruction") }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: db.repository("history", { lastTouchedSince: () => new Map() }) }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: db.repository("masterJob") }));
+vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: db.repository("masterJobHistory") }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: db.repository("masterJobHouseKinds", { ofMasterJobs: () => new Map() }) }));
 vi.mock("../../repositories/handOverJobs.repository", () => ({ handOverJobsRepository: db.repository("handOverJobs", { openMasterJobs: () => db.masterJobs }) }));
 vi.mock("../../repositories/masterJobState.repository", () => ({ masterJobStateRepository: db.repository("masterJobState") }));
@@ -188,7 +189,7 @@ const EVERY_ANSWER = [
   "attachment.reviewFactsByShipmentIds",
 ];
 /** The audit line, when it is read (services/managersCockpitAudit.service). */
-const AUDIT_LINE = ["history.changesSince", "releaseOverride.listSince", "attachment.ownApprovalsSince", "documentRequest.decidedSince", "officeRequest.decidedSince", "releaseRequest.decidedSince"];
+const AUDIT_LINE = ["history.changesSince", "masterJobHistory.handOversSince", "releaseOverride.listSince", "attachment.ownApprovalsSince", "documentRequest.decidedSince", "officeRequest.decidedSince", "releaseRequest.decidedSince"];
 /** The calls to the warehouse and Trucking, when they are made (services/managersCockpitHandover.service): one each. */
 const HANDOVER_CALLS = ["call.warehouse", "call.trucking"];
 const callsMade = () => db.state.calls.map((c) => c.name);
@@ -220,20 +221,20 @@ beforeEach(() => {
 
 describe("one answer of Shipments → Managers, every statement of it", () => {
   it("never holds more than five connections at once - whoever sends the statement", async () => {
-    db.state.expected = 37;
+    db.state.expected = 38;
     const c = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
 
     expect(COCKPIT_READS_AT_ONCE).toBe(5);
     // The peak counts Shipments' statements only: the calls hold none of its connections.
     expect(db.state.peak).toBe(5);
     expect([...db.state.sent].sort()).toEqual([...EVERY_ANSWER, ...AUDIT_LINE].sort());
-    expect(db.state.sent).toHaveLength(37);
+    expect(db.state.sent).toHaveLength(38);
     // And 2 calls, started first - right after the jobs were read - and outside the limiter: the
     // statements all ran while the two slow calls were out.
     expect(callsMade()).toEqual(HANDOVER_CALLS);
     for (const c of db.state.calls) {
       expect(c.statementsBefore).toBe(1);
-      expect(c.statementsDoneAtEnd).toBe(37);
+      expect(c.statementsDoneAtEnd).toBe(38);
     }
     // Each module is asked once, about every job read.
     expect(clients.warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
@@ -255,15 +256,15 @@ describe("one answer of Shipments → Managers, every statement of it", () => {
 
   it("shares the five with every other answer being built: two companies' pages asking at once hold no more than five together", async () => {
     const OTHER = "0d6f5a1e-2b8c-4c3d-9e7f-1a2b3c4d5e6f";
-    db.state.expected = 74;
+    db.state.expected = 76;
     await Promise.all([managersCockpitService.cockpit(COMPANY, EVERYONE, NOW), managersCockpitService.cockpit(OTHER, EVERYONE, NOW)]);
     // Each answer whole - nothing of one company's is kept for the other's.
-    expect(db.state.sent).toHaveLength(74);
+    expect(db.state.sent).toHaveLength(76);
     expect(db.state.peak).toBe(5);
   });
 
   it("sends six statements fewer and no call while the company's audit line and the modules' answers are kept: 31, and still five at once", async () => {
-    db.state.expected = 37;
+    db.state.expected = 38;
     await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
     db.state.sent.length = 0;
     db.state.calls.length = 0;

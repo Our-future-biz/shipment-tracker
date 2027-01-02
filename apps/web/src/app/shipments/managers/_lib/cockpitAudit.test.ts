@@ -36,7 +36,7 @@ describe("Shipments → Managers: what the audit line calls its figures", () => 
     expect(auditLabel("ata_atd_changed")).toBe("ATA / ATD corrected");
     expect(auditLabel("warehouse_received_moved")).toBe("Warehouse Received moved later or cleared");
     expect(auditLabel("handled_by_changed")).toBe("Handled By or Holiday Cover changed");
-    expect(auditLabel("handed_over")).toBe("Jobs handed over by a manager");
+    expect(auditLabel("handed_over")).toBe("Jobs and master jobs handed over by a manager");
     expect(auditLabel("cutoff_dismissed")).toBe("Missed cut-offs dismissed");
     expect(auditLabel("requests_decided")).toBe("Document and Customs Office requests decided");
     expect(auditLabel("release_requests_decided")).toBe("Release requests decided");

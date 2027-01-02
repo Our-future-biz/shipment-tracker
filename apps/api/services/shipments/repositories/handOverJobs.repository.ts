@@ -37,10 +37,10 @@ export function wouldChange(target: HandOverTarget | null): SQL | undefined {
   return parts.length ? or(...parts) : undefined;
 }
 
-/** The live master jobs that are not Done (lib/masterJobState): one whose shipments are all invoiced or cancelled is; one with no shipment yet is not. */
+/** The live master jobs that are not Done (lib/masterJobState): one whose shipments are all invoiced, cancelled ones aside, is; one with no shipment yet, or cancelled ones only, is not. */
 function openMasterJobs(companyId: string): SQL | undefined {
   const houses = sql`SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.masterJobId} = ${masterJobTable.id} AND ${shipmentTable.deletedAt} IS NULL`;
-  return and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`(NOT EXISTS (${houses}) OR EXISTS (${houses} AND ${ACTIVE}))`);
+  return and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`(NOT EXISTS (${houses} AND ${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}) OR EXISTS (${houses} AND ${ACTIVE}))`);
 }
 
 class HandOverJobsRepository {

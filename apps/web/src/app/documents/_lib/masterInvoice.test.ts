@@ -113,6 +113,7 @@ describe("what is said before an invoice goes onto a master job's line", () => {
   });
 
   it("is what reaches no shipment, or is over the invoice", () => {
+    expect(notes({ parts: [] })).toEqual([]);
     expect(notes({ parts: [part("s1", "600.00"), part("s2", null, { byTrucking: true })] })).toEqual([expect.stringMatching(/^600\.00 EUR of it goes to no shipment/)]);
     expect(notes({ parts: [part("s1", "1250.00", { billed: true }), part("s2", null)] })).toEqual([expect.stringMatching(/^The shipments come to 50\.00 EUR more/)]);
     expect(notes({ lines: [line("a", { inSplit: false })], parts: [part("s1", null), part("s2", null)] })).toEqual([expect.stringMatching(/^The line is out of the split/)]);

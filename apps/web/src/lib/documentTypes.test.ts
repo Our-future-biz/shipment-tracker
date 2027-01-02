@@ -146,6 +146,9 @@ describe("guessDocumentType: the names of the master job tests (MJ30-2187 to 218
     ["O13-24-původ příklad.pdf", "Certificate of origin"],
     // Another document that names its B/L stays what it is.
     ["SAD BL 123.pdf", "Customs document"],
+    ["SAD MBL 123.pdf", "Customs document"],
+    ["Booking confirmation MBL 7.pdf", "Booking confirmation"],
+    ["CMR HBL 88.pdf", "CMR / POD"],
     ["Packing list BL 123.pdf", "Packing list"],
     ["blok.pdf", ""],
   ])("%s", (name, type) => {
@@ -163,6 +166,11 @@ describe("guessDocumentType: a company's \"Co\" is no certificate of origin (MJ3
     ["Co-Loading manifest.pdf", ""],
     ["CO.pdf", "Certificate of origin"],
     ["CO BL 123.pdf", "Certificate of origin"],
+    ["ABC Co. BL 1.pdf", "Bill of Lading"],
+    ["Shanghai Trading Co AWB 7.pdf", "Bill of Lading"],
+    ["CZ123 CO BL 9.pdf", "Certificate of origin"],
+    ["Certificate CO BL 9.pdf", "Certificate of origin"],
+    ["ABC CO 5.pdf", "Certificate of origin"],
     ["TEST & Co CO 5.pdf", "Certificate of origin"],
     ["TEST & Co invoice.pdf", "Invoice"],
   ])("%s", (name, type) => expect(guessDocumentType(name)).toBe(type));

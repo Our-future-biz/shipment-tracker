@@ -1,6 +1,6 @@
 import { userEmailOf } from "../../../lib/companyUsers";
-import type { CoverNotesNotice } from "../interfaces/interfaces";
-import { coverNotices } from "../lib/coverBell";
+import type { CoverMasterJobNotice, CoverNotesNotice } from "../interfaces/interfaces";
+import { coverMasterJobNotices, coverNotices } from "../lib/coverBell";
 import { BELL_KEEP_DAYS } from "../lib/trackingThresholds";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
@@ -14,16 +14,22 @@ const DAY_MS = 86_400_000;
 const LIMIT = 1000;
 
 class CoverBellService {
-  /** The shipments somebody else made this user cover lately, with their open to-dos if any (lib/coverBell). */
-  async forMe(companyId: string, userId: string, now = Date.now()): Promise<CoverNotesNotice[]> {
+  /** The shipments, with their open to-dos if any, and the master jobs somebody else made this user cover lately (lib/coverBell). */
+  async forMe(companyId: string, userId: string, now = Date.now()): Promise<{ notices: CoverNotesNotice[]; masterJobs: CoverMasterJobNotice[] }> {
     const email = (await userEmailOf(userId).catch(() => "")).trim().toLowerCase();
-    if (!email) return [];
-    const rows = await coverBellRepository.assignments(companyId, userId, email, new Date(now - BELL_KEEP_DAYS * DAY_MS), LIMIT);
-    if (rows.length === 0) return [];
+    if (!email) return { notices: [], masterJobs: [] };
+    const since = new Date(now - BELL_KEEP_DAYS * DAY_MS);
+    const [rows, masterJobs] = await Promise.all([
+      coverBellRepository.assignments(companyId, userId, email, since, LIMIT),
+      coverBellRepository.masterJobAssignments(companyId, userId, email, since, LIMIT),
+    ]);
+    if (rows.length + masterJobs.length === 0) return { notices: [], masterJobs: [] };
     // Who made the change reads by name (the e-mail for a user with none), as the bell's other lines do
     // (mock test of 21 Nov; review of system-22). The user's own e-mail above stays one: it finds their shipments.
-    const [openNotes, names] = await Promise.all([coverBellRepository.openNotes(companyId, [...new Set(rows.map((r) => r.shipmentId))]), userNames()]);
-    return coverNotices(rows, openNotes, { userId, email }, await withSuperadminNames(names, rows.map((r) => r.userId)));
+    const [openNotes, users] = await Promise.all([coverBellRepository.openNotes(companyId, [...new Set(rows.map((r) => r.shipmentId))]), userNames()]);
+    const names = await withSuperadminNames(users, [...rows, ...masterJobs].flatMap((r) => r.userId ?? []));
+    const me = { userId, email };
+    return { notices: coverNotices(rows, openNotes, me, names), masterJobs: coverMasterJobNotices(masterJobs, me, names) };
   }
 
   /** The user opened the shipment's Notes To-Do tab: what they were made to cover so far is seen. */
@@ -32,9 +38,10 @@ class CoverBellService {
     await coverBellRepository.markRead(companyId, userId, [shipmentId]);
   }
 
-  /** The user opened the bell's line of these shipments, one or a whole hand-over: it is seen. One gone since is left out. */
-  async markAllRead(shipmentIds: readonly string[], companyId: string, userId: string): Promise<void> {
+  /** The user opened the bell's line of these shipments or master jobs, one or a whole hand-over: it is seen. One gone since is left out. */
+  async markAllRead(shipmentIds: readonly string[], masterJobIds: readonly string[], companyId: string, userId: string): Promise<void> {
     await coverBellRepository.markRead(companyId, userId, [...new Set(shipmentIds.filter(isUuid))]);
+    await coverBellRepository.markMasterJobsRead(companyId, userId, [...new Set(masterJobIds.filter(isUuid))]);
   }
 }
 

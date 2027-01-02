@@ -34,6 +34,8 @@ interface MasterInvoiceShipmentsProps {
   parts?: Record<string, string | null>;
   /** An invoice for the whole master job: what each shipment gets once the split is processed, and what it has already. */
   onMasterJob?: readonly interfaces.MasterJobInvoicePart[];
+  /** With no shipment yet, the cost goes onto the master job itself. */
+  costStays?: boolean;
   /** Its shipments are being read. */
   loading?: boolean;
   currency?: string;
@@ -53,6 +55,7 @@ export function MasterInvoiceShipments({
   byChargeableWeight,
   parts: given,
   onMasterJob,
+  costStays = false,
   loading = false,
   currency,
 }: MasterInvoiceShipmentsProps) {
@@ -100,7 +103,7 @@ export function MasterInvoiceShipments({
           </span>
         </div>
         {rows.length === 0 ? (
-          <p className={`m-0 px-3 py-4 ${HINT}`}>{loading ? "Reading the master job's shipments…" : "This master job has no shipments."}</p>
+          <p className={`m-0 px-3 py-4 ${HINT}`}>{loading ? "Reading the master job's shipments…" : costStays ? "This master job has no shipments yet. The cost goes onto the master job; link a shipment and process the split later." : "This master job has no shipments."}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse">

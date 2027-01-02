@@ -21,6 +21,7 @@ import * as shipmentCustomerLinkSchema from "../schemas/shipmentCustomerLink.sch
 import * as shipmentImportInstructionSchema from "../schemas/shipmentImportInstruction.schema";
 import * as shipmentTrackingReadSchema from "../schemas/shipmentTrackingRead.schema";
 import * as shipmentNotesReadSchema from "../schemas/shipmentNotesRead.schema";
+import * as masterJobCoverReadSchema from "../schemas/masterJobCoverRead.schema";
 import * as masterJobDocumentSchema from "../schemas/masterJobDocument.schema";
 import * as shipmentReleaseOverrideSchema from "../schemas/shipmentReleaseOverride.schema";
 import * as shipmentReleaseRequestSchema from "../schemas/shipmentReleaseRequest.schema";
@@ -65,6 +66,7 @@ export const db = drizzle(pool, {
     ...shipmentImportInstructionSchema,
     ...shipmentTrackingReadSchema,
     ...shipmentNotesReadSchema,
+    ...masterJobCoverReadSchema,
     ...masterJobDocumentSchema,
     ...shipmentReleaseOverrideSchema,
     ...shipmentReleaseRequestSchema,

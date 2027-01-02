@@ -17,6 +17,8 @@ vi.mock("../../repositories/coLoadingLog.repository", () => ({ NoteChangedMeanwh
 const sailingOf = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { sailingOfMasterJob: sailingOf } }));
 const getMasterJob = vi.hoisted(() => vi.fn());
+const serviceOf = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: { get: serviceOf } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: getMasterJob } }));
 const sailingNote = vi.hoisted(() => vi.fn());
 vi.mock("../../services/coLoadingLog.service", () => ({ coLoadingLogService: { setNote: sailingNote } }));
@@ -39,6 +41,7 @@ beforeEach(() => {
   userLookup.mockResolvedValue({ users: [{ id: JAN, name: "Jan Novák", email: "jan@firm.cz" }] });
   getMasterJob.mockResolvedValue(masterJob);
   sailingOf.mockResolvedValue(null);
+  serviceOf.mockResolvedValue({ name: "Ningbo", closedAt: null });
 });
 
 describe("a master job's history", () => {
@@ -73,10 +76,17 @@ describe("a master job's history", () => {
 describe("the hand-over note", () => {
   it("is the sailing's where the master job is on one, and what was written before is still said", async () => {
     sailingOf.mockResolvedValue({ id: "sail", note: "Theirs", noteByName: "Petr", noteAt: null });
-    expect(await masterJobHistoryService.noteOf(masterJob as never)).toEqual({ note: "Theirs", byName: "Petr", at: null, ofSailing: true, ownNote: "Mine" });
+    expect(await masterJobHistoryService.noteOf(masterJob as never)).toEqual({ note: "Theirs", byName: "Petr", at: null, ofSailing: true, ownNote: "Mine", locked: "" });
     await masterJobHistoryService.setNote(JOB, " New ", "Theirs", actor("user"));
     expect(sailingNote).toHaveBeenCalledExactlyOnceWith("sail", "New", "Theirs", actor("user"));
     expect(history.setNote).not.toHaveBeenCalled();
+  });
+
+  it("says it can't be written once the sailing's service is closed", async () => {
+    sailingOf.mockResolvedValue({ id: "sail", serviceId: "srv", note: "", noteByName: "", noteAt: null });
+    serviceOf.mockResolvedValue({ name: "Ningbo", closedAt: AT });
+    expect((await masterJobHistoryService.noteOf(masterJob as never)).locked).toContain('"Ningbo" is closed');
+    expect(serviceOf).toHaveBeenCalledWith("srv", COMPANY);
   });
 
   it("is written on the master job otherwise, with who wrote it", async () => {

@@ -120,5 +120,9 @@ export function syncedLock(fieldKey: string, notTheirs: readonly { jobNumber: st
   return `Copied to every linked shipment, and only the user in Handled By or Holiday Cover, or a manager, can change ${changed.map((s) => s.jobNumber).join(", ")}`;
 }
 
+/** Why "Rolled" is closed: it is said of every shipment, also of one that stays behind or is cancelled; "" when it is not. */
+export const rolledLock = (notTheirs: readonly { jobNumber: string }[]): string =>
+  notTheirs.length === 0 ? "" : `Rolled is said of every shipment, and only the user in Handled By or Holiday Cover, or a manager, can change ${notTheirs.map((s) => s.jobNumber).join(", ")}`;
+
 /** What looks wrong about a day just saved ("" for nothing); it is saved all the same. */
 export const dayWarning = (mj: MasterJob, fieldKey: string, value: string): string => dayEditWarning(fieldKey, value, mj);

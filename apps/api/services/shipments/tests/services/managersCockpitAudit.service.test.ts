@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const history = vi.hoisted(() => ({ changesSince: vi.fn() }));
+const masterJobHistory = vi.hoisted(() => ({ handOversSince: vi.fn() }));
 const overrides = vi.hoisted(() => ({ listSince: vi.fn() }));
 const attachments = vi.hoisted(() => ({ ownApprovalsSince: vi.fn() }));
 const documentRequests = vi.hoisted(() => ({ decidedSince: vi.fn() }));
@@ -12,6 +13,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => clients);
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: history }));
+vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: masterJobHistory }));
 vi.mock("../../repositories/shipmentReleaseOverride.repository", () => ({ shipmentReleaseOverrideRepository: overrides }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: attachments }));
 vi.mock("../../repositories/documentChangeRequest.repository", () => ({ documentChangeRequestRepository: documentRequests }));
@@ -59,6 +61,7 @@ beforeEach(() => {
   // Every test reads the line anew: what an earlier one read is not kept for it.
   forgetAuditLines();
   history.changesSince.mockResolvedValue([]);
+  masterJobHistory.handOversSince.mockResolvedValue([]);
   overrides.listSince.mockResolvedValue([]);
   attachments.ownApprovalsSince.mockResolvedValue([]);
   documentRequests.decidedSince.mockResolvedValue([]);
@@ -118,6 +121,17 @@ describe("the audit line", () => {
       release_requests_decided: 1,
     });
     expect(notKnown).toEqual([]);
+  });
+
+  it("counts a master job handed over with the jobs, and lists it under its number", async () => {
+    masterJobHistory.handOversSince.mockResolvedValue([{ masterJobId: "mj-1", mczNumber: "MCZ00000001", userId: "u-boss", newValue: "jan → eva: ill", changedAt: at("2026-11-16") }]);
+    const line = await managersAuditLine(COMPANY, NOW, USERS);
+    expect(countsOf(line.audit).handed_over).toBe(1);
+    const { rows } = await managersAuditRows(COMPANY, "handed_over", NOW, USERS);
+    expect(rows).toMatchObject([{ shipmentId: "", masterJobId: "mj-1", jobNumber: "MCZ00000001", what: "Handed over · jan → eva: ill" }]);
+    masterJobHistory.handOversSince.mockClear();
+    await managersAuditRows(COMPANY, "deleted", NOW, USERS);
+    expect(masterJobHistory.handOversSince).not.toHaveBeenCalled();
   });
 
   it("gives the approval rate of the two request tables together, from ten decisions on", async () => {

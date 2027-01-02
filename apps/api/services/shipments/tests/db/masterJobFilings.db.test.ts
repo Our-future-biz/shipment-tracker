@@ -93,6 +93,9 @@ describe("marking a filing as sent", () => {
     // Again without a change: it stays as it was marked.
     await service.markSent(mj.id, me, "siClosing", new Date("2027-01-02T10:00:00Z"));
     expect(await history(mj.id, companyId)).toHaveLength(1);
+    // A colleague is told who marked it.
+    await expect(service.markSent(mj.id, { ...me, userID: randomUUID() }, "siClosing", NOW)).rejects.toThrow("Eva marked the SI");
+    expect(await history(mj.id, companyId)).toHaveLength(1);
   });
 
   it("takes back its own ticks and no others", async () => {

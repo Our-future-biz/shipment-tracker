@@ -21,6 +21,7 @@ import { BarChartOutlined, DeleteOutlined, FileOutlined, InboxOutlined, ReloadOu
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { fileToBase64, formatFileSize } from "@/lib/files";
@@ -416,7 +417,7 @@ export function DocumentReadingWorkflow() {
     supplierInvoiceId: string | null;
     docFiled: boolean;
     /** Posted onto a cost line of the master job itself; toProcess: its shipments have parts to get by the split */
-    masterJob?: { id: string; what: string; toProcess: boolean };
+    masterJob?: { id: string; what: string; toProcess: boolean; noShipments: boolean };
   } | null>(null);
   // The invoice's charge rows, when it lists them: naming a B/L, it is sorted by them (invoiceLines).
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLineDraft[]>([]);
@@ -700,7 +701,7 @@ export function DocumentReadingWorkflow() {
   // An air one's costs are shared by chargeable weight, by its mode or, while it has none, its shipments'.
   const invoiceByWeight = invoiceToMaster && !!invoiceMcz && isAirFreight(masterJobModeOf(invoiceMasterJob ?? {}));
   // Which of its shipments were not in its box (Short-shipped): they start unticked, so none is shown until that is read.
-  const { shipments: invoiceHouses, isLoading: invoiceHousesLoading } = useMasterJob(invoiceToMaster ? invoiceMasterJobId || null : null);
+  const { masterJob: invoiceRead, shipments: invoiceHouses, isLoading: invoiceHousesLoading } = useMasterJob(invoiceToMaster ? invoiceMasterJobId || null : null);
   const invoiceRows = useMemo<MasterInvoiceShipment[]>(
     () =>
       // Without a master job picked there are none: the shipments with no master job are not "its" shipments.
@@ -716,6 +717,8 @@ export function DocumentReadingWorkflow() {
         })),
     [mczShipments, invoiceMcz, invoiceByWeight, invoiceHouses, invoiceHousesLoading],
   );
+  // With no shipment linked yet the cost goes onto the master job all the same; its document then has nowhere to be kept.
+  const masterEmpty = !!invoiceRead && invoiceHouses.length === 0 && invoiceRows.length === 0;
   const invoiceTicked = useMemo(() => tickedShipments(invoiceRows, invoiceChosen), [invoiceRows, invoiceChosen]);
   const invoiceMissingWm = splitMethod ? missingWm(invoiceRows, invoiceTicked, splitMethod) : [];
   // What the jobs bear: the total without VAT (owner's answer 23 Dec); the supplier is owed the total with it.
@@ -733,7 +736,7 @@ export function DocumentReadingWorkflow() {
   const ontoOf = JSON.stringify([invoiceMasterJobId, invoiceCategory, invoiceData.invoice_number?.trim()]);
   const ontoLineId = ontoChosen?.of === ontoOf ? ontoChosen.lineId : undefined;
   const masterAsk = useMemo((): MasterAsk | null => {
-    if (invoiceNetProblem || !invoiceMasterJobId || !(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && masterTicked.size > 0)) return null;
+    if (invoiceNetProblem || !invoiceMasterJobId || !(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && (masterTicked.size > 0 || masterEmpty))) return null;
     const read = invoiceDocumentDetails(
       { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount, total_net: invoiceData.total_net },
       false,
@@ -753,7 +756,7 @@ export function DocumentReadingWorkflow() {
         ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
       },
     };
-  }, [splitMethod, invoiceMasterJobId, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceSupplierId, invoiceRows, masterTicked, ontoLineId]);
+  }, [splitMethod, invoiceMasterJobId, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceSupplierId, invoiceRows, masterTicked, masterEmpty, ontoLineId]);
   const masterReady = !!masterAsk && masterMissingWm.length === 0;
   const masterResult = masterAnswer?.result ?? null;
   // The answer on screen is to what is on screen: only then it is posted.
@@ -980,6 +983,7 @@ export function DocumentReadingWorkflow() {
         ? [
             splitDone.masterJob && splitDone.masterJob.what,
             splitDone.masterJob?.toProcess && "The shipments get their parts once the split is processed.",
+            splitDone.masterJob?.noShipments && "No shipment is linked yet, so the document was not kept; process the split once there is one.",
             splitDone.written.length > 0 && `Real cost posted to ${splitDone.written.join(", ")}.`,
             splitDone.docs > 0 && `The invoice is in the documents of ${splitDone.docs} shipment${splitDone.docs !== 1 ? "s" : ""}.`,
             payablesNote(splitDone).trim(),
@@ -1053,7 +1057,7 @@ export function DocumentReadingWorkflow() {
     const textLength = textInput.trim().length;
     const hasInput = inputMode === "file" ? !!fileBase64 : textLength >= 10 && textLength <= textMaxLength;
     const hasInvoiceInput = inputMode === "file" ? invoiceQueue.length > 0 : hasInput;
-    if (destination === "invoicing") return hasInvoiceInput && (invoiceToMaster ? !!invoiceMcz && invoiceTicked.size > 0 : !!invoiceTargetShipmentId);
+    if (destination === "invoicing") return hasInvoiceInput && (invoiceToMaster ? !!invoiceMcz && (invoiceTicked.size > 0 || (masterEmpty && !creditNote)) : !!invoiceTargetShipmentId);
     if (destination === "quote") return hasInput && quoteReading.ready;
     if (destination === "booking") return hasInput && (bookingMode === "new" || !!bookingMasterJob);
     if (destination === "customs") return hasInput && !!customsShipmentId;
@@ -1791,6 +1795,7 @@ export function DocumentReadingWorkflow() {
           id: masterJobId,
           what: `The real cost ${money(Number(invoice.total))} ${invoice.currency} is on ${masterResult.ontoLineId ? "its" : "a new"} ${chargeLabel(invoice.category)} line.`,
           toProcess: waitsForSplit(parts),
+          noShipments: masterEmpty,
         },
       });
       setStep("committed");
@@ -2766,6 +2771,7 @@ export function DocumentReadingWorkflow() {
                       onMethod={setSplitMethod}
                       byChargeableWeight={invoiceByWeight}
                       loading={invoiceHousesLoading}
+                      costStays={!creditNote}
                     />
                   )}
                 </>
@@ -3260,13 +3266,17 @@ export function DocumentReadingWorkflow() {
             loading={invoiceHousesLoading}
             parts={creditNote ? Object.fromEntries((linesPreview ?? []).map((r) => [r.shipmentId, r.amount])) : undefined}
             onMasterJob={creditNote ? undefined : (masterResult?.parts ?? [])}
+            costStays={!creditNote}
             currency={invoiceCurrency}
           />
           {repeatedAlert && <div className="mt-3">{repeatedAlert}</div>}
             </>
           )}
           {splitError && <Alert className="mt-3" type="error" showIcon message={splitError} />}
-          {docToSave && (
+          {docToSave && masterEmpty && !postsLines && (
+            <p className={`m-0 mt-3 ${HINT}`}>The document itself is not kept: {invoiceMcz} has no shipment whose documents it could go to. Keep your file, and add it once a shipment is linked.</p>
+          )}
+          {docToSave && !(masterEmpty && !postsLines) && (
             <SaveDocumentBox
               checked={saveDocument}
               onCheck={setSaveDocument}
@@ -3798,7 +3808,10 @@ export function DocumentReadingWorkflow() {
                   type={(destination === "invoicing" && nextInvoice) || splitDone?.masterJob?.toProcess ? "default" : "primary"}
                   icon={<ReloadOutlined />}
                   disabled={filingMblOnly}
-                  onClick={reset}
+                  onClick={() => {
+                    // The pre-alert's invoices and packing lists may not be saved yet.
+                    if (confirmLeave()) reset();
+                  }}
                 >
                   New Extraction
                 </Button>

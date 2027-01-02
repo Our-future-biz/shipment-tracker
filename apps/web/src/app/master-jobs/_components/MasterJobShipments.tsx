@@ -168,7 +168,8 @@ export function MasterJobShipments({ masterJob, shipments, bolWord, onLink, onUn
   const inPapers = view === "papers";
   const papers = useMasterJobHousePapers(masterJob.id, inPapers);
   const papersOf = new Map((papers.data?.houses ?? []).map((h) => [h.shipmentId, h]));
-  const listedPapers = shipments.flatMap((s) => papersOf.get(s.id) ?? []);
+  // One that was not in the box is out of the count, as it is out of the figures against the Master B/L.
+  const listedPapers = shipments.flatMap((s) => (s.leftBehind ? [] : (papersOf.get(s.id) ?? [])));
   const names = masterJobNamesOf(masterJob);
   const billName = houseDocsDownload(names.freightMode, names.tradeDirection).paper;
   const read = inPapers ? papers : status ? tracking : null;
@@ -297,6 +298,11 @@ export function MasterJobShipments({ masterJob, shipments, bolWord, onLink, onUn
                           <Pill tone="slate">Cancelled</Pill>
                         </span>
                       )}
+                      {s.leftBehind && !isCancelled(s.status) && (
+                        <span className="block">
+                          <Pill tone="slate">Short-shipped</Pill>
+                        </span>
+                      )}
                     </td>
                     <td className={CELL} title={s.customer || undefined}>{s.customer || EMPTY_CELL}</td>
                     {status ? (
@@ -318,7 +324,7 @@ export function MasterJobShipments({ masterJob, shipments, bolWord, onLink, onUn
                       </>
                     ) : inPapers ? (
                       PAPER_KEYS.map((key) => {
-                        const { text, tone, title } = paperCell(papersOf.get(s.id)?.[key], bolWord);
+                        const { text, tone, title } = paperCell(papersOf.get(s.id)?.[key], bolWord, bolWord === "MAWB" ? "HAWB" : "House B/L");
                         return <td key={key} className={CELL} title={title}>{text ? <Pill tone={tone}>{text}</Pill> : EMPTY_CELL}</td>;
                       })
                     ) : (
@@ -677,7 +683,7 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
                     </td>
                     <td className={`${TD} truncate tabular-nums ${locked ? "!text-slate-400" : ""}`} title={locked ? lockedTitle(routeInFull) : routeInFull || undefined}>
                       {route || EMPTY_CELL}
-                      {!locked && !s.masterJobMczNumber && onRoute(masterJob, s) && (
+                      {!locked && !s.masterJobMczNumber && !isCancelled(s.status) && onRoute(masterJob, s) && (
                         <span className="block">
                           <Pill tone="green">Same route</Pill>
                         </span>

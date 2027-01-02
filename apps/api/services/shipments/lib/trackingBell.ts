@@ -211,6 +211,7 @@ export function onePerMasterJob(notices: readonly TrackingBellNotice[], masterJo
       shipmentIds: group.map((n) => n.shipmentId),
       masterJobId: masterJob.id,
       jobNumber: masterJob.mczNumber,
+      jobNumbers: group.map((n) => n.jobNumber),
       title: latest.kind === "not_told" ? "Customers not told" : latest.title,
       text: `${latest.text} · ${group.length} shipments`,
       by: [...new Set(group.map((n) => n.by).filter(Boolean))].join(", "),

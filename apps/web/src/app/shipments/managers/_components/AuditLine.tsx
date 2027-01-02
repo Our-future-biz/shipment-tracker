@@ -30,7 +30,7 @@ const columnsFor = (names: PeopleNames): ColumnsType<AuditListRow> => [
     key: "job",
     width: 170,
     render: (_: unknown, r) => (
-      <Link href={`/shipments/${encodeURIComponent(r.shipmentId)}`} className={`${REF} font-semibold ${LINK}`}>
+      <Link href={r.masterJobId ? `/master-jobs?open=${encodeURIComponent(r.masterJobId)}` : `/shipments/${encodeURIComponent(r.shipmentId)}`} className={`${REF} font-semibold ${LINK}`}>
         {r.jobNumber || "No job number"}
       </Link>
     ),

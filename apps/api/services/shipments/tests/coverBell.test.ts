@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COVER_TITLES_SHOWN, coverNotices, tellsReader, type CoverAssignmentRow } from "../lib/coverBell";
+import { COVER_TITLES_SHOWN, coverMasterJobNotices, coverNotices, tellsReader, type CoverAssignmentRow } from "../lib/coverBell";
 
 const ME = { userId: "u-eva", email: "eva@firma.cz" };
 const JAN = "u-jan";
@@ -99,5 +99,17 @@ describe("the bell's line of a shipment the person now covers", () => {
 
   it("leaves who made the change empty when they are unknown", () => {
     expect(coverNotices([change({ userId: "u-gone" })], open("s1", "a"), ME, NAMES)[0]!.by).toBe("");
+  });
+});
+
+describe("the master jobs the person now covers", () => {
+  const { shipmentId: _s, jobNumber: _j, ...shared } = change();
+  const given = (over: object = {}) => ({ ...shared, masterJobId: "m1", mczNumber: "MCZ00000001", ...over });
+
+  it("are told once each until seen, by who gave them; the app's own change tells nothing", () => {
+    expect(coverMasterJobNotices([given(), given({ changedAt: new Date(AT.getTime() - 1) })], ME, NAMES)).toEqual([
+      { masterJobId: "m1", mczNumber: "MCZ00000001", role: "Holiday Cover", by: "jan@firma.cz", at: AT.toISOString() },
+    ]);
+    for (const over of [{ readAt: AT }, { userId: null }, { userId: ME.userId }, { holidayCover: "ana@firma.cz" }]) expect(coverMasterJobNotices([given(over)], ME, NAMES), JSON.stringify(over)).toEqual([]);
   });
 });

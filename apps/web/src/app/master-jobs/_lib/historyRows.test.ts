@@ -20,6 +20,9 @@ describe("a master job's history", () => {
 
   it("shows days, weights in kg and people as the page does", () => {
     expect(row({ field: "estimatedArrival", oldValue: "2026-12-30", newValue: "2027-01-02" })).toMatchObject({ from: "30.12.2026", to: "02.01.2027" });
+    // A reference that looks like a day is left as it was typed.
+    expect(row({ field: "bookingNumber", newValue: "2027-01-15" }).to).toBe("2027-01-15");
+    expect(row({ field: "handOver", newValue: "old@firm.cz → eva@firm.cz: ill" }).to).toBe("old@firm.cz → Eva Malá: ill");
     expect(row({ field: "totalWeightTons", newValue: "1.5" })).toMatchObject({ label: "Total Weight In KG", from: "", to: "1500" });
     expect(row({ field: "personInCharge", newValue: "eva@firm.cz" })).toMatchObject({ label: "Handled By", to: "Eva Malá" });
   });

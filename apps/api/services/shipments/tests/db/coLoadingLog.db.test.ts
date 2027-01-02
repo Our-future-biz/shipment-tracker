@@ -10,6 +10,7 @@ import { shipmentCustomerNoticeRepository as notices } from "../../repositories/
 import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
+import { masterJobChangeTable } from "../../schemas/masterJobChange.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { TAKEN_OFF } from "../../lib/coLoadingNotices";
 
@@ -89,6 +90,15 @@ describe("a sailing's hand-over note", () => {
     expect(await repo.setNote(s.id, companyId, "Call the warehouse", "something else", EVA)).toMatchObject({ noteByName: "Jana Nová" });
     expect((await repo.sailingChanges(s.id, companyId)).map((c) => [c.kind, c.oldNote, c.newNote])).toEqual([["note", "", "Call the warehouse"]]);
     expect(await repo.setNote(s.id, randomUUID(), "x", null, EVA)).toBeNull();
+  });
+
+  it("is in the history of the sailing's master job too, and in no other", async () => {
+    const companyId = randomUUID();
+    const masterJobId = randomUUID();
+    const [s, alone] = [await newSailing(companyId, { masterJobId }), await newSailing(companyId)];
+    for (const id of [s.id, alone.id]) await repo.setNote(id, companyId, "Call the warehouse", "", JANA);
+    const lines = await db.select().from(masterJobChangeTable).where(eq(masterJobChangeTable.companyId, companyId));
+    expect(lines.map((l) => [l.masterJobId, l.userId, l.field, l.oldValue, l.newValue])).toEqual([[masterJobId, JANA.id, "note", null, "Call the warehouse"]]);
   });
 
   it("is not written over a note a colleague changed since the screen read it: who changed it is named, nothing is written", async () => {

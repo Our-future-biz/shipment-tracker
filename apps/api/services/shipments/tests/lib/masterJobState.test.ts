@@ -65,11 +65,11 @@ describe("the state of a master job (D7)", () => {
     expect(stage({ tradeDirection: "Export" }, [house({ warehouseReceivedDate: "2026-12-22" })])).toEqual(["booked", 0, 1]);
   });
 
-  it("is Done once every shipment is invoiced or cancelled, and never with no shipments", () => {
+  it("is Done once every shipment that is not cancelled is invoiced, and never with none or cancelled ones only", () => {
     const invoiced = { invoicingStatus: "Invoiced" };
     expect(stage({}, [house(invoiced), house({ status: CANCELLED })])).toEqual(["done", 0, 1]);
     expect(stage({}, [house(invoiced), house()])[0]).toBe("booked");
-    expect(stage({}, [house({ status: CANCELLED })])).toEqual(["done", 0, 0]);
+    expect(stage({}, [house({ status: CANCELLED })])).toEqual(["booked", 0, 0]);
   });
 });
 
@@ -85,6 +85,15 @@ describe("the marks of a master job (D10)", () => {
     expect(marks(mj({ tradeDirection: "Export", estimatedDeparture: "2026-12-28", estimatedArrival: "2027-02-01" }))).toEqual([
       { key: "etd_passed", tone: "red", text: "ETD 28.12. passed, no ATD", tab: "mbl" },
     ]);
+  });
+
+  it("gives the year of a date of another year", () => {
+    expect(texts(mj({ actualDeparture: "2025-11-01", estimatedArrival: "2025-12-20" }))).toEqual(["ETA 20.12.2025 passed, no ATA"]);
+  });
+
+  it("says when only cancelled shipments are linked", () => {
+    expect(texts(mj(), [house({ status: CANCELLED })])).toEqual(["Only cancelled shipments linked"]);
+    expect(texts(mj(), [house({ status: CANCELLED }), house()])).toEqual([]);
   });
 
   it("does not ask for the ATD of an import that arrived, for any date once cargo is received, nor of a domestic truck", () => {

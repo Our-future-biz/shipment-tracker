@@ -43,7 +43,7 @@ export function stageFromShipments({ stage, reached, of }: MasterJobItem["state"
 /** Those shown: the ones not Done unless the address says otherwise (?state=done, ?state=all). */
 export const LIST_STATES = [
   { key: "", label: "Active", title: "Every master job that is not Done" },
-  { key: "done", label: "Done", title: "All shipments invoiced or cancelled" },
+  { key: "done", label: "Done", title: "Every shipment invoiced, cancelled ones aside" },
   { key: "all", label: "All" },
 ] as const;
 

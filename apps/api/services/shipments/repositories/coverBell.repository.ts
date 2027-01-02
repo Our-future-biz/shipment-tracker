@@ -1,8 +1,11 @@
-import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
-import { COVER_FIELDS, type CoverAssignmentRow, type OpenNoteRow } from "../lib/coverBell";
+import { COVER_FIELDS, type CoverAssignmentRow, type CoverMasterJobRow, type OpenNoteRow } from "../lib/coverBell";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { masterJobTable as m } from "../schemas/masterJob.schema";
+import { masterJobChangeTable as change } from "../schemas/masterJobChange.schema";
+import { masterJobCoverReadTable as masterJobRead } from "../schemas/masterJobCoverRead.schema";
 import { shipmentTable as s } from "../schemas/shipment.schema";
 import { shipmentAuditTable as audit } from "../schemas/shipmentAudit.schema";
 import { shipmentNoteTable as note } from "../schemas/shipmentNote.schema";
@@ -50,6 +53,39 @@ class CoverBellRepository {
       .limit(limit);
   }
 
+  /** The same of the live master jobs, with when the user last saw each. The app's own changes (an absence's cover) are left out. */
+  async masterJobAssignments(companyId: string, userId: string, email: string, since: Date, limit: number): Promise<CoverMasterJobRow[]> {
+    return db
+      .select({
+        masterJobId: change.masterJobId,
+        mczNumber: m.mczNumber,
+        field: change.field,
+        oldValue: change.oldValue,
+        newValue: change.newValue,
+        userId: change.userId,
+        changedAt: change.changedAt,
+        personInCharge: m.personInCharge,
+        holidayCover: m.holidayCover,
+        readAt: masterJobRead.readAt,
+      })
+      .from(change)
+      .innerJoin(m, and(eq(m.id, change.masterJobId), eq(m.companyId, companyId)))
+      .leftJoin(masterJobRead, and(eq(masterJobRead.masterJobId, change.masterJobId), eq(masterJobRead.userId, userId), eq(masterJobRead.companyId, companyId)))
+      .where(
+        and(
+          eq(change.companyId, companyId),
+          inArray(change.field, [...COVER_FIELDS]),
+          isNotNull(change.userId),
+          sql`${namedEmail(change.newValue)} = ${email}`,
+          gte(change.changedAt, since),
+          isNull(m.deletedAt),
+          or(sql`${namedEmail(m.personInCharge)} = ${email}`, sql`${namedEmail(m.holidayCover)} = ${email}`),
+        ),
+      )
+      .orderBy(desc(change.changedAt))
+      .limit(limit);
+  }
+
   /** The open to-dos of these shipments, in the Notes To-Do tab's order: starred first (the latest starred on top), then newest. */
   async openNotes(companyId: string, shipmentIds: readonly string[]): Promise<OpenNoteRow[]> {
     if (shipmentIds.length === 0) return [];
@@ -62,6 +98,7 @@ class CoverBellRepository {
 
   /** This user has just seen these shipments: opened the Notes To-Do tab, or the bell's line. Only the company's live ones are marked. */
   async markRead(companyId: string, userId: string, shipmentIds: readonly string[]): Promise<void> {
+    if (shipmentIds.length === 0) return;
     const live = await db
       .select({ id: s.id })
       .from(s)
@@ -72,6 +109,21 @@ class CoverBellRepository {
       .insert(read)
       .values(live.map(({ id }) => ({ companyId, userId, shipmentId: id, readAt: now })))
       .onConflictDoUpdate({ target: [read.userId, read.shipmentId], set: { readAt: now, updatedAt: now } });
+  }
+
+  /** This user has just seen these master jobs: opened one, or the bell's line. Only the company's live ones are marked. */
+  async markMasterJobsRead(companyId: string, userId: string, masterJobIds: readonly string[]): Promise<void> {
+    if (masterJobIds.length === 0) return;
+    const live = await db
+      .select({ id: m.id })
+      .from(m)
+      .where(and(eq(m.companyId, companyId), inArray(m.id, [...masterJobIds]), isNull(m.deletedAt)));
+    if (live.length === 0) return;
+    const now = new Date();
+    await db
+      .insert(masterJobRead)
+      .values(live.map(({ id }) => ({ companyId, userId, masterJobId: id, readAt: now })))
+      .onConflictDoUpdate({ target: [masterJobRead.userId, masterJobRead.masterJobId], set: { readAt: now, updatedAt: now } });
   }
 }
 

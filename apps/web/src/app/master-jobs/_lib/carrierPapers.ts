@@ -237,7 +237,8 @@ export function vgmListOf(papers: CarrierPapers, typed: TypedForVgm, madeOn: str
           ...(c.containerNumber.trim() ? [] : [`Number of container ${i + 1}`]),
           ...(kg === null ? [`VGM of ${name}`] : []),
           ...(kg !== null && kg <= inside ? [`VGM of ${name}: ${kg} kg is not more than its cargo alone (${inside} kg)`] : []),
-          ...(typed.kg[vgmKey(c, i)] === undefined && c.vgm?.differs ? [`VGM of ${name}: the warehouse has weighed another figure since it was sent`] : []),
+          // Also over a figure typed here, until it is what the warehouse weighs now.
+          ...(kg !== null && c.vgm?.differs && kg !== c.vgm.nowKg ? [`VGM of ${name}: the warehouse weighs ${c.vgm.nowKg === null ? "another figure" : `${c.vgm.nowKg} kg`} now, since it was sent`] : []),
         ];
       }),
       ...(typed.method ? [] : ["Method"]),

@@ -1165,6 +1165,8 @@ export interface MasterJobResultHouse {
   jobNumber: string;
   /** Cancelled Shipment: only what is on an invoice now and its real costs count */
   cancelled: boolean;
+  /** Short-shipped: it carries no share but one it was billed with */
+  leftBehind: boolean;
   billed: boolean;
   sellingCzk: number | null;
   /** Its costs that are no share of this master job's */

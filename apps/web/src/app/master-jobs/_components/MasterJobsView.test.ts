@@ -39,7 +39,7 @@ describe("the steps of the page", () => {
 
   // The jump waited for the choice of rows, also once the list or another master job was open, and then said a row was hidden (MJ31-0565).
   it("drop a date's jump once another master job, or the list, is open", () => {
-    expect(view).toMatch(/if \(pendingJump\.on !== openId\) return setPendingJump\(null\);\s*if \(shownTab !== "mbl"/);
+    expect(view).toMatch(/if \(pendingJump\.on !== openId\) return setPendingJump\(null\);\s*if \(!hasTabs \|\| shownTab !== "mbl"/);
   });
 
   // Written over the guard's marker, or for the tab already open, the address left a step too many in the history (MJ31-2737, 2738, 0476).
@@ -49,13 +49,13 @@ describe("the steps of the page", () => {
   });
 
   // Checked on 30 Dec 2026: offered to everybody, and refused by the server only after the window was filled in.
-  it("close New schedule, with the reason, to one who may not change every shipment that sails", () => {
-    expect(view).toContain('syncedLock("vessel", detail.shipments.filter((s) => !canChangeShipmentDetails(user, s)))');
-    expect(view).toMatch(/disabled=\{!!scheduleLock\} title=\{scheduleLock \|\|/);
+  it("give New schedule the reason it is closed to one who may not change every shipment that sails", () => {
+    expect(view).toContain('detail.shipments.filter((s) => !canChangeShipmentDetails(user, s))');
+    expect(view).toContain('lock={syncedLock("vessel", notTheirs)} rolledLock={rolledLock(notTheirs)}');
   });
 
   it("say that a deleted master job's history could not be read, with Retry, not that there was none", () => {
-    expect(read("MasterJobHistoryTab.tsx")).toMatch(/if \(!mczNumber && history\.isError && !history\.notFound\)[\s\S]*?Retry[\s\S]*?if \(!mczNumber\) return .*Master job not found\./);
+    expect(read("MasterJobHistoryTab.tsx")).toMatch(/if \(!mczNumber && history\.isError && !history\.notFound\)[\s\S]*?Retry[\s\S]*?if \(!deleted\) return .*Master job not found\./);
   });
 
   it("say how each of two filings marked at once went", () => {

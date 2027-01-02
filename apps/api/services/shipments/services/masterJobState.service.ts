@@ -126,7 +126,9 @@ async function standingsOf(rows: readonly MasterJobRecord[], companyId: string, 
       // A Full Load's containers are its shipments' own (lib/masterJobSync containersFromHouses).
       // So are those of one with no Load Type that holds Full Load shipments, until it has containers of its own.
       const onShipments = masterJobKind(row, houses)?.loadType.toLowerCase() === FULL_LOAD.toLowerCase() && (!!row.loadType.trim() || ownNumbers.length === 0);
-      const containerNumbers = onShipments ? houseLines.filter((c) => going.has(c.shipmentId)).map((c) => c.containerNumber) : ownNumbers;
+      // A shipment with no container typed in yet stands for one without a number.
+      const without = [...going].filter((id) => !houseLines.some((c) => c.shipmentId === id)).map(() => "");
+      const containerNumbers = onShipments ? [...houseLines.filter((c) => going.has(c.shipmentId)).map((c) => c.containerNumber), ...without] : ownNumbers;
       const goes = asItGoes(row, houses);
       return [
         row.id,

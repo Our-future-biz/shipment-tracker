@@ -6,6 +6,7 @@ import Link from "next/link";
 import { PreviewButton } from "@/components/PreviewButton";
 import { SectionCard } from "@/components/SectionCard";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { useMasterJob } from "@/hooks/useMasterJobs";
 import { useFilePreAlertPaper, type PaperFile } from "@/hooks/usePreAlertPapers";
 import { apiErrorMessage } from "@/lib/api";
@@ -49,6 +50,9 @@ export function PreAlertPapers({ papers, files, onRetry, retrying, masterJobId }
   });
   const toFile = rows.filter((r) => r.shipmentId && r.file && !filed[r.paper.index]);
   const undecided = rows.filter((r) => r.shipmentId === undefined && r.file && !filed[r.paper.index]).length;
+
+  // The papers are kept nowhere but here until they are saved: leaving asks first. One chosen not to be kept is no loss.
+  useUnsavedGuard(rows.some((r) => r.file && !filed[r.paper.index] && r.shipmentId !== NOT_KEPT), "pre-alert-papers");
 
   const save = async () => {
     setSaving(true);

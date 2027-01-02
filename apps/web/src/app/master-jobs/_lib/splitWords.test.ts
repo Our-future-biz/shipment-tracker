@@ -32,6 +32,11 @@ describe("where the shipments stand against the split", () => {
     expect(splitStatus({ written: 2, inSync: true, onNobody: [amount()], over: [] })!.sentence).not.toMatch(/billed/);
   });
 
+  it("asks for a shipment only, with none linked", () => {
+    const why = unevenSplit({ onNobody: [amount()] }, () => "Other", () => true, true)[0]!.why;
+    expect(why).toBe("No shipment is linked. Link a shipment, and process the split again.");
+  });
+
   it("says what the billed shipments still carry of a cost taken out of the split (fault 137)", () => {
     const [words] = unevenSplit({ over: [amount({ amount: "2000.00", outOfSplit: true })] }, () => "Origin CFS handling");
     expect(words!.what).toBe("Origin CFS handling: taken out of the split, but the billed shipments still carry 2,000.00 CZK of it.");

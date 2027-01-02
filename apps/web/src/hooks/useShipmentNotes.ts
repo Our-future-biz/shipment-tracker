@@ -11,9 +11,12 @@ import type { interfaces } from "@/lib/api/client";
 
 export type ShipmentNote = interfaces.ShipmentNoteItem;
 export type CoverNotesNotice = interfaces.CoverNotesNotice;
+export type CoverMasterJobNotice = interfaces.CoverMasterJobNotice;
 
 const key = (shipmentId: string) => ["shipment-notes", shipmentId];
 const COVER_BELL_KEY = ["cover-notes-bell"] as const;
+const NONE: CoverNotesNotice[] = [];
+const NO_MASTER_JOBS: CoverMasterJobNotice[] = [];
 
 /** The shipment's notepad: its notes, how many are still open, and the ways to change them. */
 export function useShipmentNotes(shipmentId: string) {
@@ -71,16 +74,16 @@ export function useCoverNotesBell() {
   useBellBeat(COVER_BELL_KEY, 30_000);
   const query = useQuery({
     queryKey: COVER_BELL_KEY,
-    queryFn: async () => (await bellRead("coverNotes", () => api.shipments.coverNotesForMe())).notices,
+    queryFn: () => bellRead("coverNotes", () => api.shipments.coverNotesForMe()),
   });
-  return { notices: query.data ?? [], hasLoaded: query.data !== undefined };
+  return { notices: query.data?.notices ?? NONE, masterJobs: query.data?.masterJobs ?? NO_MASTER_JOBS, hasLoaded: query.data !== undefined };
 }
 
-/** The bell's line of these shipments was opened: the bell lists them no longer. */
+/** The bell's line of these shipments or master jobs was opened: the bell lists them no longer. */
 export function useCoverLineRead() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (shipmentIds: string[]) => api.shipments.coverNotesMarkAllRead({ shipmentIds }),
+    mutationFn: ({ shipmentIds, masterJobIds = [] }: { shipmentIds: string[]; masterJobIds?: string[] }) => api.shipments.coverNotesMarkAllRead({ shipmentIds, masterJobIds }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: COVER_BELL_KEY }),
   });
 }
@@ -91,8 +94,18 @@ export function useHandOverSeen(shipmentId: string) {
   const { mutate } = useCoverLineRead();
   const at = notices.find((n) => n.shipmentId === shipmentId && n.openCount === 0)?.at;
   useEffect(() => {
-    if (at) mutate([shipmentId]);
+    if (at) mutate({ shipmentIds: [shipmentId] });
   }, [at, shipmentId, mutate]);
+}
+
+/** The master job's page is open: that it was handed over to the user is seen. */
+export function useMasterJobHandOverSeen(masterJobId: string) {
+  const { masterJobs } = useCoverNotesBell();
+  const { mutate } = useCoverLineRead();
+  const at = masterJobs.find((n) => n.masterJobId === masterJobId)?.at;
+  useEffect(() => {
+    if (at) mutate({ shipmentIds: [], masterJobIds: [masterJobId] });
+  }, [at, masterJobId, mutate]);
 }
 
 /** The shipment's Notes To-Do tab was opened: the bell lists it no longer. */

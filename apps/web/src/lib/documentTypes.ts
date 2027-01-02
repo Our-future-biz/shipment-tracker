@@ -59,6 +59,9 @@ export const SAFETY_PAPERWORK_TYPES = ["MSDS", "Dangerous Goods Declaration"] as
 /** "Co" that is a company's or Co-Loading's, not a certificate of origin: "Novak & Co BL 1.pdf", "ABC Co., Ltd BL 1.pdf". */
 const COMPANY_CO = /(&|(^|[^a-z0-9])and)[^a-z0-9]*co([^a-z0-9]|$)|(^|[^a-z0-9])co[^a-z0-9]*((ltd|llc|inc|kg)([^a-z]|$)|load)/g;
 
+// "Co" right after another word, as in "ABC Co. BL 1.pdf": a company's where the name is a B/L's or AWB's.
+const NAMED_CO = /(?<![\p{L}\d])(?!cert)\p{L}+[^\p{L}\d]+co(?![\p{L}\d])/gu;
+
 // A Master B/L or AWB by its name, unless it names the house's too - as the server tells one apart (shipments lib/shipmentDocsZip isMasterBill).
 const MASTER_BILL_NAME = /(^|[^a-z0-9])m(bl|bol|awb)([^a-z]|$)|master[^a-z0-9]{0,3}(b[^a-z0-9]?l([^a-z]|$)|bol([^a-z]|$)|bill|awb|air.?way)/;
 const HOUSE_BILL_NAME = /(^|[^a-z0-9])h(bl|bol|awb)([^a-z]|$)|(^|[^a-z])house/;
@@ -78,16 +81,19 @@ export function guessDocumentType(fileName: string): string {
   // Not every word that starts so: an inventura or investice, and fakturace or fakturační údaje, are no invoice.
   if (/(^|[^a-z])(inv([^a-z]|$)|invoic|faktur([auy](?![a-zá-ž])|ou))/.test(n)) return "Invoice";
   if (/(packing|balic|pack.?list)/.test(n)) return "Packing list";
-  if (/(bill.?of.?lading|(^|[^a-z0-9])bol([^a-z0-9]|$)|(^|[^a-z0-9])hbl([^a-z0-9]|$)|(^|[^a-z0-9])mbl([^a-z0-9]|$)|konosament)/.test(n)) return bill;
+  // A booking, a declaration or a CMR often names the B/L it belongs to, whichever: it stays what it is.
   if (/(booking|rezervac)/.test(n)) return "Booking confirmation";
   if (/(customs|celni|celní|jsd|(^|[^a-z0-9])sad([^a-z0-9]|$))/.test(n)) return "Customs document";
   if (/((^|[^a-z0-9])cmr([^a-z0-9]|$)|(^|[^a-z0-9])pod([^a-z0-9]|$)|proof.?of.?delivery|dodac)/.test(n)) return "CMR / POD";
+  if (/(bill.?of.?lading|(^|[^a-z0-9])bol([^a-z0-9]|$)|(^|[^a-z0-9])hbl([^a-z0-9]|$)|(^|[^a-z0-9])mbl([^a-z0-9]|$)|konosament)/.test(n)) return bill;
   if (/(insur|poji[sš]t)/.test(n)) return "Insurance";
+  const names = n.replace(COMPANY_CO, " ");
+  const billNamed = /(^|[^a-z0-9])(bl([^a-z0-9]|$)|[hm]?awb([^a-z]|$))/.test(n);
   // An original ("původní" in Czech) says nothing of the origin.
-  if (/(origin(?![aá])|p[uů]vod(?!n)|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(n.replace(COMPANY_CO, " "))) return "Certificate of origin";
+  if (/(origin(?![aá])|p[uů]vod(?!n)|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(billNamed ? names.replace(NAMED_CO, " ") : names)) return "Certificate of origin";
   // Last, as another document's name often gives the B/L or AWB it belongs to ("SAD BL 123.pdf"). Air Waybills
   // are filed as Bills of Lading: they have no type of their own.
-  if (/(^|[^a-z0-9])(bl([^a-z0-9]|$)|[hm]?awb([^a-z]|$))/.test(n)) return bill;
+  if (billNamed) return bill;
   // "MBL123456.pdf": the number right after it makes it no word of those looked for above.
   if (bill === MASTER_BILL_TYPE) return bill;
   return "";

@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
-import { businessDayOf, formatDate } from "@/lib/date";
+import { addDays, businessDayOf, formatDate } from "@/lib/date";
 import { freeTimeNow } from "@/lib/freeTime";
 
 // The words of a master job's Tracking tab (Council Outlay 17, B1-B3). Pure.
@@ -45,6 +45,18 @@ export const recordable = (boxes: readonly Box[]): Box[] => boxes.filter((b) => 
 
 /** Of a container gone from the list once a save was refused: there is nothing left to save onto. */
 export const BOX_GONE = "Its number was corrected or it was taken off: close this window and open the container again.";
+
+/** With no departure known, a day this long before the arrival is asked about: no voyage takes longer. */
+const LONGEST_VOYAGE_DAYS = 60;
+
+/** Why a day typed for an import's container looks wrong beside the voyage, or "": all its milestones come after the departure. Asked only, it is saved all the same. */
+export function beforeVoyage(day: string, mj: Pick<interfaces.MasterJobItem, "actualDeparture" | "estimatedDeparture" | "actualArrival" | "estimatedArrival">): string {
+  if (!day) return "";
+  const departure = mj.actualDeparture || mj.estimatedDeparture;
+  if (departure) return day < departure ? `${formatDate(day)} is before the ${mj.actualDeparture ? "ATD" : "ETD"} ${formatDate(departure)}` : "";
+  const arrival = mj.actualArrival || mj.estimatedArrival;
+  return arrival && day < addDays(arrival, -LONGEST_VOYAGE_DAYS) ? `${formatDate(day)} is more than ${LONGEST_VOYAGE_DAYS} days before the ${mj.actualArrival ? "ATA" : "ETA"} ${formatDate(arrival)}` : "";
+}
 
 /** What a save for these containers writes over, a container a line: those that have another day than the one typed. */
 export const replacedDays = (boxes: readonly Box[], kind: string, day: string): string[] =>

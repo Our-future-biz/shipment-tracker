@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { useMessages } from "@/lib/toast";
@@ -12,6 +12,7 @@ import type { KeptGridView } from "@/components/AppGrid";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { confirmLeave } from "@/lib/confirmLeave";
+import { useMasterJobHandOverSeen } from "@/hooks/useShipmentNotes";
 import { answerLost } from "@/lib/masterJobLink";
 import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { pastMarker } from "@/hooks/useUnsavedGuard";
@@ -35,7 +36,7 @@ import { MasterJobReadNoticeModal } from "./MasterJobReadNoticeModal";
 import { NewMasterJobDialog } from "./NewMasterJobDialog";
 import { NewScheduleModal } from "./NewScheduleModal";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
-import { syncedLock } from "../_lib/fieldSave";
+import { rolledLock, syncedLock } from "../_lib/fieldSave";
 import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 
@@ -50,6 +51,10 @@ const DETAIL_TABS = [
   { key: "history", label: "History" },
 ] as const;
 type DetailTab = (typeof DETAIL_TABS)[number]["key"];
+type Mark = MasterJobItem["marks"][number];
+
+/** The date row a mark is about; null for one that is put right on a tab. */
+const rowOfMark = (mark: Mark) => (mark.key === "eta_passed" ? MJ_ANCHORS.eta : mark.key === "etd_passed" ? MJ_ANCHORS.etd : null);
 
 /**
  * Jumps to a date's row on MBL Details. A row the user's field choice hides is not on the page: the
@@ -92,6 +97,7 @@ export function MasterJobsView() {
   // The master job as the page showed it when Delete was clicked: the server refuses the delete once it has changed since.
   const [deleting, setDeleting] = useState<{ id: string; unchangedSince: string } | null>(null);
   const detail = useMasterJob(openId);
+  useMasterJobHandOverSeen(detail.masterJob?.id ?? "");
   // The tab is in the URL, as on a shipment: a reload or a link opens it. MBL Details, the
   // first, is left out, so a master job opened from the list starts there.
   const rawTab = searchParams.get("tab");
@@ -141,7 +147,7 @@ export function MasterJobsView() {
   const mj = detail.masterJob;
   const { user } = useAuth();
   // The new schedule goes onto every shipment that sails: the server refuses it over one the user may not change.
-  const scheduleLock = syncedLock("vessel", detail.shipments.filter((s) => !canChangeShipmentDetails(user, s)));
+  const notTheirs = detail.shipments.filter((s) => !canChangeShipmentDetails(user, s));
 
   // The window of a new schedule or of a carrier's notice, on the master job it was opened on. Then on to its customers.
   const [carrier, setCarrier] = useState<{ on: string; window: "schedule" | "notice" } | null>(null);
@@ -169,21 +175,23 @@ export function MasterJobsView() {
 
   // A date that waits for MBL Details, and for the user's choice of rows there: until it is read a hidden row is on
   // the page for a moment, and the jump went to it without a word (MJ30-0462).
-  const [pendingJump, setPendingJump] = useState<{ on: string | null; target: string } | null>(null);
+  const [pendingJump, setPendingJump] = useState<{ on: string | null; target: string; arriving?: boolean } | null>(null);
   const cardsSettled = useCardsSettled();
+  const hasTabs = !!mj;
   useEffect(() => {
     if (!pendingJump) return;
+    // Clicked in the list: the master job is on its way.
+    if (!openId && pendingJump.arriving) return;
     // Another master job by now, or the list: the date clicked is not there.
     if (pendingJump.on !== openId) return setPendingJump(null);
-    if (shownTab !== "mbl" || !cardsSettled) return;
+    if (!hasTabs || shownTab !== "mbl" || !cardsSettled) return;
     const hidden = jumpToDateRow(pendingJump.target);
     if (hidden) message.info(hidden);
     setPendingJump(null);
-  }, [openId, shownTab, pendingJump, cardsSettled, message]);
+  }, [openId, hasTabs, shownTab, pendingJump, cardsSettled, message]);
 
   // On a phone the strip is wider than the screen: the open tab is brought into it (a reload on Tracking).
   const tabStrip = useRef<HTMLElement>(null);
-  const hasTabs = !!mj;
   useEffect(() => {
     const strip = tabStrip.current;
     const open = strip?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
@@ -207,10 +215,17 @@ export function MasterJobsView() {
   };
 
   // What needs a look opens where it is put right: a late date at its row, the rest on their tab.
-  const openMark = (mark: MasterJobItem["marks"][number]) => {
-    if (mark.key === "eta_passed" || mark.key === "etd_passed") jumpFromFacts(mark.key === "eta_passed" ? MJ_ANCHORS.eta : MJ_ANCHORS.etd);
+  const openMark = (mark: Mark) => {
+    const row = rowOfMark(mark);
+    if (row) jumpFromFacts(row);
     else setDetailTab(mark.tab);
   };
+  // The same from the list, once the master job is open.
+  const openMarkOf = useCallback((id: string, mark: Mark) => {
+    const row = rowOfMark(mark);
+    setPendingJump(row && { on: id, target: row, arriving: true });
+    goTo(openParams(window.location.search, id, mark.tab));
+  }, []);
 
   // An opened master job: the shipment detail page's shape - a white header band with the
   // actions row, the summary card and the tab strip, then the tab content.
@@ -225,7 +240,7 @@ export function MasterJobsView() {
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={BTN} disabled={!!scheduleLock} title={scheduleLock || "The carrier's new vessel, dates and closings in one save, also when it was rolled"} onClick={() => setCarrier({ on: mj.id, window: "schedule" })}>
+                <button type="button" className={BTN} title="The carrier's new vessel, dates and closings in one save, also when it was rolled" onClick={() => setCarrier({ on: mj.id, window: "schedule" })}>
                   <CalendarOutlined />
                   New schedule
                 </button>
@@ -388,7 +403,7 @@ export function MasterJobsView() {
           )}
         </div>
         {newWindow}
-        {mj && carrierWindow === "schedule" && <NewScheduleModal key={mj.id} masterJob={mj} onClose={() => setCarrier(null)} onSaved={toCustomers} />}
+        {mj && carrierWindow === "schedule" && <NewScheduleModal key={mj.id} masterJob={mj} lock={syncedLock("vessel", notTheirs)} rolledLock={rolledLock(notTheirs)} onClose={() => setCarrier(null)} onSaved={toCustomers} />}
         {mj && carrierWindow === "notice" && (
           <MasterJobReadNoticeModal key={mj.id} masterJob={mj} onClose={() => setCarrier(null)} onKept={(datesMoved) => (datesMoved ? toCustomers() : setCarrier(null))} />
         )}
@@ -409,6 +424,7 @@ export function MasterJobsView() {
           isFetching={list.isFetching}
           onReload={list.reload}
           onCreate={() => setCreating({ on: null, from: null })}
+          onOpenMark={openMarkOf}
           gridView={gridView}
         />
       </div>

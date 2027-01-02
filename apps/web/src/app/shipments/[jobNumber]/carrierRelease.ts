@@ -2,7 +2,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
 
 // A shipment on a master job has two releases (Council Outlay 17, D6): the carrier's of the Master B/L, kept on the
-// master job, and its own, in its own three dates - which alone opens the warehouse gate. Its card names them apart.
+// master job, and its own, in its own three dates - which alone opens the warehouse gate, but for a Direct MBL (the carrier's does too). Its card names them apart.
 
 type Field = { key: string; label: string; ro?: boolean };
 type OnMasterJob = { masterJobId: string | null };

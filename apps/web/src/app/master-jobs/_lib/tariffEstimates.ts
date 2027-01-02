@@ -1,5 +1,6 @@
 import type { controllers, interfaces } from "@/lib/api/client";
 import { containerType } from "@/lib/cargo";
+import { normalizeContainerNumber } from "@/lib/container";
 import { roundCents } from "@/lib/money";
 import { TARIFF_PORTS } from "@/lib/tariffPorts";
 import { uuid } from "@/lib/uuid";
@@ -17,20 +18,26 @@ export interface PricedBoxes {
   cargoKg: number | null;
 }
 
-/**
- * The containers to price: those of the master job and the planned ones that have no number yet, else the ones its
- * Equipment names. One entry per type.
- */
-export function boxesToPrice(containers: readonly { type: string }[], planned: readonly Pick<interfaces.PlannedContainer, "type" | "containerNumber">[], equipment: string): PricedBoxes[] {
-  const known = [...containers, ...planned.filter((p) => !p.containerNumber)].map((c) => containerType(c.type));
+type Listed = Pick<interfaces.MasterJobContainerLine, "type" | "containerNumber">;
+type InPlan = Pick<interfaces.PlannedContainer, "type" | "containerNumber">;
+
+/** The containers of the master job and the planned ones not among them: without a number yet, or taken off Containers again. */
+const toShip = (containers: readonly Listed[], planned: readonly InPlan[]) => {
+  const numbers = new Set(containers.map((c) => normalizeContainerNumber(c.containerNumber)));
+  return [...containers, ...planned.filter((p) => !p.containerNumber || !numbers.has(normalizeContainerNumber(p.containerNumber)))];
+};
+
+/** The containers to price (toShip), else the ones its Equipment names. One entry per type. */
+export function boxesToPrice(containers: readonly Listed[], planned: readonly InPlan[], equipment: string): PricedBoxes[] {
+  const known = toShip(containers, planned).map((c) => containerType(c.type));
   const count = new Map<string, number>();
   for (const type of known.length > 0 ? known : bookedTypes(equipment)) if (type) count.set(type, (count.get(type) ?? 0) + 1);
   return [...count].map(([type, qty]) => ({ type, qty, cargoKg: null }));
 }
 
 /** Containers whose type is not known: no tariff can price them. */
-export const withoutType = (containers: readonly { type: string }[], planned: readonly Pick<interfaces.PlannedContainer, "type" | "containerNumber">[]): number =>
-  [...containers, ...planned.filter((p) => !p.containerNumber)].filter((c) => !c.type.trim()).length;
+export const withoutType = (containers: readonly Listed[], planned: readonly InPlan[]): number =>
+  toShip(containers, planned).filter((c) => !c.type.trim()).length;
 
 const LOCODE = /\s*\(([A-Z]{2})([A-Z0-9]{3})\)\s*$/;
 /** "Hamburg (DEHAM)" → "DEHAM"; "" when the place carries no code. */

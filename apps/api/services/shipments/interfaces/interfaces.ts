@@ -408,7 +408,7 @@ export interface CarrierRelease {
 
 /** Where a master job stands (Council Outlay 17, D7), worked out from its dates and its shipments (lib/masterJobState): never set by hand. */
 export interface MasterJobState {
-  /** Everything but "done" is active: done once every shipment is invoiced or cancelled. */
+  /** Everything but "done" is active: done once every shipment that is not cancelled is invoiced. */
   stage: "booked" | "sailed" | "arrived" | "in_warehouse" | "delivered" | "done";
   /** On "in_warehouse" and "delivered", how many of its shipments are there; 0 on the others. */
   reached: number;
@@ -418,7 +418,7 @@ export interface MasterJobState {
 
 /** Something on a master job that needs a look (D10), in words, with the tab that shows it. */
 export interface MasterJobMark {
-  key: "etd_passed" | "eta_passed" | "no_master_bol" | "no_container" | "papers" | "original" | "nobody";
+  key: "etd_passed" | "eta_passed" | "no_master_bol" | "no_container" | "papers" | "original" | "only_cancelled" | "nobody";
   tone: "red" | "amber";
   text: string;
   tab: "mbl" | "containers" | "shipments";
@@ -576,8 +576,8 @@ export interface MasterJobPaperContainer {
   shipmentIds: string[];
   /** Of the shipments that are on more than one container, what this one holds. */
   parts: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number; adr?: string[] }[];
-  /** The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since. */
-  vgm: { kg: number; by: string; at: string; differs: boolean } | null;
+  /** The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since, `nowKg` if it is known. */
+  vgm: { kg: number; by: string; at: string; differs: boolean; nowKg: number | null } | null;
   /** The VGM typed for it in the container plan; null for none. */
   plannedVgmKg: number | null;
 }
@@ -796,6 +796,8 @@ export interface MasterJobNote {
   ofSailing: boolean;
   /** What was written on the master job itself before it belonged to that sailing; "" for nothing. */
   ownNote: string;
+  /** Why it can't be written now (the sailing's service is closed); "" when it can. */
+  locked: string;
 }
 
 export interface MasterJobHistoryEntry {
@@ -818,6 +820,9 @@ export interface MasterJobHistoryPage {
   mczNumber: string;
   /** The master job was deleted: its history is what is left of it. */
   deleted: boolean;
+  /** Its own, for the names of its fields: a deleted one is read nowhere else. */
+  freightMode: string;
+  tradeDirection: string;
   /** Whether the cost lines are among the entries: managers only. */
   costsShown: boolean;
   entries: MasterJobHistoryEntry[];
@@ -1876,11 +1881,23 @@ export interface TrackingBellNotice {
   masterJobId?: string;
   /** The shipment's number; the master job's for a line about several. */
   jobNumber: string;
+  /** The numbers of its shipments, for a line about several: it is found by any of them. */
+  jobNumbers?: string[];
   title: string;
   text: string;
   by: string;
   at: string;
   unread: boolean;
+}
+
+/** A master job somebody else made the user the Handled By or Holiday Cover of (lib/coverBell). */
+export interface CoverMasterJobNotice {
+  masterJobId: string;
+  mczNumber: string;
+  role: "Handled By" | "Holiday Cover";
+  /** As on a shipment's notice. */
+  by: string;
+  at: string;
 }
 
 /**
@@ -2084,7 +2101,10 @@ export interface OpsCockpitAudit {
 
 /** A row of the audit line's drill-down: one thing that happened on a job. */
 export interface ManagersAuditRow {
+  /** "" for a row about a master job. */
   shipmentId: string;
+  /** The master job handed over; its number is in jobNumber. */
+  masterJobId?: string;
   /** The job as it is called now; a deleted job keeps its number here. */
   jobNumber: string;
   /** Who did it, by e-mail; "" when the user is no longer known. */
@@ -2562,7 +2582,7 @@ export interface HandledByCount {
   handledBy: number;
   /** Active jobs with this e-mail in Holiday Cover. */
   covers: number;
-  /** Master jobs with this e-mail in Handled By, but for those whose shipments are all invoiced or cancelled. */
+  /** Master jobs with this e-mail in Handled By, but for those whose shipments are all invoiced, cancelled ones aside. */
   masterHandledBy?: number;
   /** The same, in Holiday Cover. */
   masterCovers?: number;
@@ -4712,6 +4732,8 @@ export interface WarehouseVgmBox {
   vgmSent: { kg: number; by: string; at: string } | null;
   /** Sent, and the box weighs another figure now: it is to be sent again. */
   sentDiffers: boolean;
+  /** What the box weighs by the warehouse's records now; null while it is not known. */
+  nowKg: number | null;
   /** ISO; null while the box has not gone out. */
   gateOutAt: string | null;
 }

@@ -259,7 +259,7 @@ describe("one line for a master job (Council Outlay 17, S8)", () => {
   it("says the same move of its shipments once, new while any of them is", () => {
     const [line, ...rest] = lines({}, { id: "a2", shipmentId: "s2", jobNumber: "CZ43", readAt: new Date("2026-11-04T00:00:00Z") });
     expect(rest).toEqual([]);
-    expect(line).toMatchObject({ jobNumber: "MCZ42", masterJobId: "m1", shipmentIds: ["s1", "s2"], title: "ETA moved", text: "09.10.2026 → 16.10.2026 · 2 shipments", unread: true });
+    expect(line).toMatchObject({ jobNumber: "MCZ42", jobNumbers: ["CZ42", "CZ43"], masterJobId: "m1", shipmentIds: ["s1", "s2"], title: "ETA moved", text: "09.10.2026 → 16.10.2026 · 2 shipments", unread: true });
   });
 
   it("keeps apart another move, another day, another master job and a shipment on none", () => {

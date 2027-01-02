@@ -89,6 +89,7 @@ export function MasterJobResultCard({ masterJobId, vsEstimate }: MasterJobResult
                     <td className={TD}>
                       <Link href={`/shipments/${h.shipmentId}?tab=costs`} className={`${REF} font-semibold ${LINK}`}>{h.jobNumber}</Link>
                       {h.cancelled && <Pill tone="slate" className="ml-2">Cancelled</Pill>}
+                      {h.leftBehind && !h.cancelled && <Pill tone="amber" className="ml-2">Short-shipped</Pill>}
                       {h.billed && <Pill tone="green" className="ml-2">Billed</Pill>}
                     </td>
                     <td className={NUM}><Czk value={h.sellingCzk} /></td>

@@ -123,9 +123,11 @@ export function MasterJobHistoryTab({ masterJob: mj, note, savingNote, onSaveNot
         <HandoverNoteCard
           note={note}
           placeholder="What whoever takes this master job over needs to know: who was promised what, what is still open."
+          readOnly={!!note.locked}
           saving={savingNote}
           onSave={onSaveNote}
         >
+          {note.locked && <p className="m-0 mb-3 text-[13px] text-amber-700">{note.locked}.</p>}
           {note.ofSailing && (
             <p className={`${HINT} m-0 mb-3`}>
               This is the note of the Co-Loading sailing
@@ -151,7 +153,8 @@ export function MasterJobHistoryTab({ masterJob: mj, note, savingNote, onSaveNot
 /** In the place of a master job that is not there: a deleted one's history is what is left of it. */
 export function DeletedMasterJob({ id }: { id: string }) {
   const history = useMasterJobHistory(id);
-  const mczNumber = history.pages[0]?.deleted ? history.pages[0].mczNumber : "";
+  const deleted = history.pages[0]?.deleted ? history.pages[0] : null;
+  const mczNumber = deleted?.mczNumber;
   if (history.isLoading)
     return (
       <div className="flex justify-center p-20">
@@ -167,11 +170,11 @@ export function DeletedMasterJob({ id }: { id: string }) {
         </Button>
       </div>
     );
-  if (!mczNumber) return <div className="p-10 text-center text-slate-500">Master job not found.</div>;
+  if (!deleted) return <div className="p-10 text-center text-slate-500">Master job not found.</div>;
   return (
     <div className="flex flex-col gap-4">
       <p className="m-0 text-[13px] text-slate-700">{mczNumber} was deleted. Its history is kept.</p>
-      <HistoryCard history={history} names={{ freightMode: "", tradeDirection: "" }} />
+      <HistoryCard history={history} names={deleted} />
     </div>
   );
 }

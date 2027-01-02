@@ -22,10 +22,10 @@ const KINDS: { key: Kind; label: string }[] = [
   { key: "manifest", label: "Cargo manifest" },
 ];
 
-/** The papers for the carrier (Council Outlay 17, E2): what each lacks, its text to paste, a PDF and a file for Excel. The app sends none. */
-export function CarrierPapersModal({ masterJobId, onClose }: { masterJobId: string; onClose: () => void }) {
+/** The papers for the carrier (Council Outlay 17, E2): what each lacks, its text to paste, a PDF and a file for Excel. The app sends none. `byRail`: a train takes no VGM list. */
+export function CarrierPapersModal({ masterJobId, byRail, onClose }: { masterJobId: string; byRail: boolean; onClose: () => void }) {
   const { data, isPending, error, refetch } = useCarrierPapers(masterJobId);
-  if (data) return <Papers papers={data} onClose={onClose} />;
+  if (data) return <Papers papers={data} byRail={byRail} onClose={onClose} />;
   return (
     <AppModal open onClose={onClose} size="large" title="For the carrier" footer={<Button onClick={onClose}>Close</Button>}>
       {isPending ? (
@@ -44,7 +44,7 @@ export function CarrierPapersModal({ masterJobId, onClose }: { masterJobId: stri
   );
 }
 
-function Papers({ papers, onClose }: { papers: CarrierPapers; onClose: () => void }) {
+function Papers({ papers, byRail, onClose }: { papers: CarrierPapers; byRail: boolean; onClose: () => void }) {
   const message = useMessages();
   const [kind, setKind] = useState<Kind>("si");
   const [si, setSi] = useState<TypedForSi>(() => ({ notify: "", freight: usualFreight(papers) }));
@@ -98,7 +98,7 @@ function Papers({ papers, onClose }: { papers: CarrierPapers; onClose: () => voi
       }
     >
       <div className="space-y-3">
-        <PillTabs tabs={KINDS} active={kind} onChange={setKind} />
+        <PillTabs tabs={byRail ? KINDS.filter((k) => k.key !== "vgm") : KINDS} active={kind} onChange={setKind} />
         {kind === "si" && (
           <div className="grid grid-cols-[1fr_180px] gap-3 max-md:grid-cols-1">
             <label className="block">
@@ -170,6 +170,7 @@ function vgmSource(c: CarrierPapers["containers"][number], typed: string | undef
   const usual = usualVgm(c);
   if (usual === null) return "Not weighed in our Warehouse";
   const asItIs = typed === undefined || typedKg(typed) === usual;
+  if (c.vgm?.differs && c.vgm.nowKg !== null) return `The Warehouse sent ${usual} kg and weighs ${c.vgm.nowKg} kg now`;
   if (c.vgm) return asItIs ? "As the Warehouse sent it" : `The Warehouse sent ${usual} kg`;
   return asItIs ? "As in the container plan" : `The container plan has ${usual} kg`;
 }

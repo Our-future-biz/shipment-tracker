@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverLines } from "./coverBell";
+import { coverLines, coverMasterJobLines } from "./coverBell";
 
 const notice = (n: number, over: Partial<Parameters<typeof coverLines>[0][number]> = {}) => ({
   shipmentId: `s${n}`,
@@ -46,5 +46,19 @@ describe("the bell's lines of shipments somebody handed over to the user (SH31-4
     });
     // Three are still told one by one.
     expect(coverLines([notice(1), notice(2), notice(3)])).toHaveLength(3);
+  });
+});
+
+describe("the bell's lines of master jobs somebody handed over to the user", () => {
+  const given = (n: number, by = "Jana") => ({ masterJobId: `m${n}`, mczNumber: `MCZ0000000${n}`, role: "Handled By" as const, by, at: "2027-01-02T09:00:00Z" });
+
+  it("is one that leads to it, or one for all from one person", () => {
+    expect(coverMasterJobLines([given(1)])).toMatchObject([{ title: "Handed over to you · MCZ00000001", text: "You are now its Handled By", href: "/master-jobs?open=m1", masterJobIds: ["m1"] }]);
+    const lines = coverMasterJobLines([given(1), given(2), given(3, "Petr")]);
+    expect(lines.map((l) => [l.title, l.text])).toEqual([
+      ["2 master jobs handed over to you", "You are now their Handled By: MCZ00000001 · MCZ00000002"],
+      ["Handed over to you · MCZ00000003", "You are now its Handled By"],
+    ]);
+    expect(lines[0]).toMatchObject({ href: "/master-jobs?mine=1", masterJobIds: ["m1", "m2"], shipmentIds: [] });
   });
 });

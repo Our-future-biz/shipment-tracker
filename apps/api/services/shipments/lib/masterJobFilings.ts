@@ -15,6 +15,12 @@ export const isFilingKey = (key: string): key is FilingKey => Object.hasOwn(FILI
 /** By air and by road nothing of the kind is filed; a train takes a shipping instruction alone, as the checklist has it. */
 const FILED_BY: Record<FreightKind, readonly FilingKey[]> = { sea: FILINGS, rail: ["siClosing"], air: [], road: [] };
 
+/** Why a filing is none of this master job's: nothing of the kind is sent the way it goes; null when it is. */
+export function notFiledRefusal(mczNumber: string, filing: FilingKey, mj: Pick<FilingMasterJob, "freightMode" | "tradeDirection">): string | null {
+  const kind = freightKindOf({ ...mj, department: "" });
+  return FILED_BY[kind].includes(filing) ? null : `${mczNumber} goes by ${kind}, and no ${FILING_NAMES[filing]} is sent to the carrier there`;
+}
+
 /** A shipment in the box. */
 export interface FilingHouse {
   id: string;

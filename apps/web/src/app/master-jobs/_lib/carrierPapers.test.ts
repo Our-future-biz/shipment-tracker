@@ -81,7 +81,7 @@ describe("the shipping instruction", () => {
 
 describe("the VGM list", () => {
   const typed = { kg: {}, method: "Method 1 (weighed)", person: "Eva" };
-  const sent = { kg: 24350, by: "Eva", at: "", differs: false };
+  const sent = { kg: 24350, by: "Eva", at: "", differs: false, nowKg: 24350 };
 
   it("takes the warehouse's weight until another is typed", () => {
     const p = papers({ containers: [box("MSKU1234565", ["1", "2"], { vgm: sent })] });
@@ -102,7 +102,11 @@ describe("the VGM list", () => {
   it("says when a weight cannot be right, or the warehouse has weighed another since", () => {
     const p = (vgm: object) => papers({ containers: [box("MSKU1234565", ["1", "2"], { vgm: { ...sent, ...vgm } })] });
     expect(vgmListOf(p({ kg: 2900 }), typed, TODAY, day).missing).toEqual(["VGM of MSKU1234565: 2900 kg is not more than its cargo alone (3000 kg)"]);
-    expect(vgmListOf(p({ differs: true }), typed, TODAY, day).missing).toHaveLength(1);
+    const since = (nowKg: number | null, kg = {}) => vgmListOf(p({ differs: true, nowKg }), { ...typed, kg }, TODAY, day).missing;
+    expect(since(24600)).toEqual(["VGM of MSKU1234565: the warehouse weighs 24600 kg now, since it was sent"]);
+    expect(since(null)[0]).toContain("weighs another figure now");
+    // Typed over it too, until what is typed is what the warehouse weighs.
+    expect([since(24600, { MSKU1234565: "24500" }).length, since(24600, { MSKU1234565: "24600" }).length]).toEqual([1, 0]);
     expect(vgmListOf(papers(), { kg: {}, method: "", person: " " }, TODAY, day).missing).toEqual(["VGM of MSKU1234565", "Method", "Authorised person"]);
   });
 });
@@ -120,7 +124,7 @@ describe("the cargo manifest", () => {
 describe("the VGM of a container planned before it had a number", () => {
   it("is taken from the plan while the warehouse sent none, and a typed one goes over both", () => {
     const list = (over: object, kg = {}) => vgmListOf(papers({ containers: [box("MSKU1234565", ["1"], over)] }), { kg, method: "Method 1 (weighed)", person: "Eva" }, TODAY, day).paper.rows[0]![3];
-    const vgm = { kg: 24000, by: "Eva", at: "", differs: false };
+    const vgm = { kg: 24000, by: "Eva", at: "", differs: false, nowKg: 24000 };
     expect([list({ plannedVgmKg: 24350 }), list({ plannedVgmKg: 24350, vgm }), list({ plannedVgmKg: 24350, vgm }, { MSKU1234565: "23 900" }), list({})]).toEqual([24350, 24000, 23900, ""]);
   });
 });

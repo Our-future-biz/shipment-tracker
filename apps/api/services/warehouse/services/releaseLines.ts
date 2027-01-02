@@ -7,7 +7,8 @@ import { gateMovementTable, type GateReleaseLine } from "../schemas/gateMovement
 //     Shipments already holds the day the originals came, the telex release came and the delivery
 //     order was issued. Any of the three passes the line; none holds it. It is not ticked here.
 //     They are the shipment's own release. The carrier's release of the Master B/L is kept on its Master Job and
-//     never passes the line (Council Outlay 17, D6): a house B/L not surrendered would leave with it.
+//     passes the line of a "Direct MBL" shipment only (owner's decision, 2 Jan 2027): it has no house B/L, while one
+//     not surrendered would otherwise leave with the carrier's release (Council Outlay 17, D6).
 //   - An exception hold is resolved by the record's Shipment Owner (the job's operations person)
 //     or a manager, not by whoever stands at the gate.
 // Pure but for the SQL fragment.
@@ -16,15 +17,20 @@ export const BL_GATE = "B/L / release order";
 
 /** Why the B/L line of a linked import record is not ticked by hand. Must match BL_FROM_SHIPMENT on the web (gate-log/_lib/steps.ts). */
 export const BL_FROM_SHIPMENT =
-  "The B/L line of a record linked to a shipment follows the shipment — record the originals, the telex release or the delivery order in Shipments (Refresh from shipment reads it now)";
+  "The B/L line of a record linked to a shipment follows the shipment — record the originals, the telex release or the delivery order in Shipments, or for a Direct MBL on its Master Job (Refresh from shipment reads it now)";
 
 /** The record's B/L line follows its shipment: an import record linked to one. */
 export const blFollowsShipment = (m: { shipmentId?: string | null; handling?: string | null }): boolean => !!m.shipmentId && m.handling === "Import";
 
-export interface BlFacts {
+interface ReleaseDays {
   originalsReceivedDate?: string | null;
   telexReleaseReceivedDate?: string | null;
   deliveryOrderDate?: string | null;
+}
+
+export interface BlFacts extends ReleaseDays {
+  /** The carrier's release, kept on the shipment's Master Job; null on none. */
+  masterJobRelease?: ReleaseDays | null;
   /** The shipment's Freight Mode, House BoL Type and Master BoL Type: what there is to wait for (blNotAwaited). */
   freightMode?: string | null;
   houseBolType?: string | null;
@@ -51,6 +57,15 @@ export function blNotAwaited(f: BlFacts): string | null {
 }
 
 const dmy = (day: string) => (/^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);
+const isDirect = (f: BlFacts): boolean => (f.houseBolType ?? "").trim().toUpperCase() === "DIRECT MBL";
+
+const releaseWords = (f: ReleaseDays): string[] =>
+  [
+    f.deliveryOrderDate ? `delivery order ${dmy(f.deliveryOrderDate)}` : "",
+    f.telexReleaseReceivedDate ? `telex release ${dmy(f.telexReleaseReceivedDate)}` : "",
+    f.originalsReceivedDate ? `originals received ${dmy(f.originalsReceivedDate)}` : "",
+  ].filter(Boolean);
+
 const BL_AWAITED = "the shipment's own original, telex release or delivery order awaited — recorded in Shipments";
 
 /**
@@ -62,12 +77,10 @@ export const blPendingNote = (linked: boolean): string => (linked ? BL_AWAITED :
 
 /** The B/L line as the shipment's facts make it. */
 export function blLineFromShipment(f: BlFacts): GateReleaseLine {
-  const parts = [
-    f.deliveryOrderDate ? `delivery order ${dmy(f.deliveryOrderDate)}` : "",
-    f.telexReleaseReceivedDate ? `telex release ${dmy(f.telexReleaseReceivedDate)}` : "",
-    f.originalsReceivedDate ? `originals received ${dmy(f.originalsReceivedDate)}` : "",
-  ].filter(Boolean);
-  if (parts.length) return { g: BL_GATE, s: "OK", note: `${parts.join(" · ")} (Shipments)` };
+  const own = releaseWords(f);
+  if (own.length) return { g: BL_GATE, s: "OK", note: `${own.join(" · ")} (Shipments)` };
+  const carriers = isDirect(f) ? releaseWords(f.masterJobRelease ?? {}) : [];
+  if (carriers.length) return { g: BL_GATE, s: "OK", note: `carrier's ${carriers.join(" · ")} (Master Job)` };
   const none = blNotAwaited(f);
   return none ? { g: BL_GATE, s: "OK", note: `${none} (Shipments)` } : { g: BL_GATE, s: "Pending", note: BL_AWAITED };
 }

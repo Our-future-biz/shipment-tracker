@@ -1,11 +1,13 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
+import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { MOVED_ON, movedOn, sailingsNowOf, TAKEN_OFF, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingCheckTable as checks, type CoLoadingSailingCheckRecord } from "../schemas/coLoadingSailingCheck.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
+import { masterJobChangeTable } from "../schemas/masterJobChange.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 
 /** The hand-over note was changed by somebody else since the screen read it: nothing was written. */
@@ -72,6 +74,9 @@ export const coLoadingLogRepository = {
       if (expected !== null && now.note !== expected) throw new NoteChangedMeanwhile(now.noteByName);
       const [row] = await tx.update(sailings).set({ note, noteByName: by.name, noteAt: new Date(), updatedAt: new Date() }).where(live).returning();
       await tx.insert(changes).values({ companyId, sailingId, containerNo: 0, kind: "note", oldNote: now.note, newNote: note, changedById: by.id, changedByName: by.name });
+      // The one note of both pages: in the history of the sailing's master job too.
+      if (now.masterJobId)
+        await tx.insert(masterJobChangeTable).values({ companyId, masterJobId: now.masterJobId, userId: by.id, field: MASTER_JOB_EVENTS.note, oldValue: now.note || null, newValue: note || null, changedAt: sql`clock_timestamp()` });
       return row ?? null;
     });
   },

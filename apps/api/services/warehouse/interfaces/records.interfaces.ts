@@ -605,6 +605,8 @@ export interface WarehouseMasterJobBox {
   vgmSent: { kg: number; by: string; at: string } | null;
   /** Sent, and the box weighs another figure now (houses stuffed or taken out since, a new re-weigh, tare or dunnage changed): it is to be sent again. */
   sentDiffers: boolean;
+  /** What the box weighs by the warehouse's records now, whatever was sent; null while it is not known. */
+  nowKg: number | null;
   /** ISO; null while the box has not gone out. */
   gateOutAt: string | null;
 }

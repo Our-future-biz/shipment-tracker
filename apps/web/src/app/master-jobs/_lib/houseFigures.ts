@@ -43,7 +43,8 @@ export function houseTotal(houses: readonly House[], key: keyof typeof EXACT): F
   const counted = houses.filter((h) => !isCancelled(h.status) && !h.leftBehind);
   const exact = EXACT[key];
   const values = counted.map((h) => (exact ? h[exact] : undefined) ?? figure(h[key]));
-  const given = values.filter((v): v is number => !!v);
+  // A 0 is a figure too: only one not filled in leaves a gap.
+  const given = values.filter((v): v is number => v !== null);
   return {
     // Rounded off its binary dust before it is shown to two decimals.
     total: Number(given.reduce((sum, v) => sum + v, 0).toFixed(6)),

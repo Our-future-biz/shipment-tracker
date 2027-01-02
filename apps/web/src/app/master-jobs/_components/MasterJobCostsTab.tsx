@@ -432,7 +432,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
     return line ? (line.category ? chargeLabel(line.category) : "A cost") : "A deleted cost";
   };
   const noneCanCarry = (id: string) => lines.some((l) => l.id === id && carriersInLine(l).length === 0);
-  const uneven = unevenSplit(split, lineName, noneCanCarry).map((u) => (
+  const uneven = unevenSplit(split, lineName, noneCanCarry, houses.length === 0).map((u) => (
     <div key={u.key} className={`${WARNING_BANNER} mx-4 mt-3`}>
       <WarningOutlined className={WARNING_ICON} />
       <span className={WARNING_TEXT}>

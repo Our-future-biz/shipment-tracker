@@ -55,6 +55,7 @@ class MasterJobReadingService {
     const chosen = [...new Set(keys)].map((key) => reading.items.find((i) => i.key === key));
     if (chosen.some((i) => !i)) throw APIError.aborted(changedRefusal(masterJob.mczNumber));
     const items = chosen as ReadItem[];
+    // The file alone may be kept: nothing in it is new, or a person will type it.
     if (items.length === 0 && !file) throw APIError.invalidArgument("Tick what to keep");
     const refused = items.find((i) => i.refusal);
     if (refused) throw APIError.invalidArgument(refused.refusal);
@@ -66,6 +67,26 @@ class MasterJobReadingService {
     if (of("vessel", "date", "actual", "event").length > 0) await masterJobService.assertMayChangeEveryHouse(masterJob.id, companyId, actor);
 
     if (file) await this.fileOnce(masterJob.id, companyId, file, actor.userID);
+    try {
+      await this.write(items, milestones, { masterJob, houses, tracked }, actor, now);
+    } catch (err) {
+      // The file stays: it is the carrier's word, whatever became of its dates.
+      if (!file || !(err instanceof APIError)) throw err;
+      throw new APIError(err.code, `${file.fileName} is in Documents, but not everything you ticked was saved: ${err.message}`, err, err.details);
+    }
+    return { kept: items.length, datesMoved: of("vessel", "date", "actual").length > 0 };
+  }
+
+  /** Writes what was ticked where it belongs, through the normal saves. */
+  private async write(
+    items: readonly ReadItem[],
+    milestones: readonly ReadItem[],
+    { masterJob, houses, tracked }: Pick<Awaited<ReturnType<MasterJobReadingService["read"]>>, "masterJob" | "houses" | "tracked">,
+    actor: Actor,
+    now: Date,
+  ): Promise<void> {
+    const companyId = actor.companyID;
+    const of = (...groups: ReadItem["group"][]) => items.filter((i) => groups.includes(i.group));
     const fields: Record<string, string> = Object.fromEntries(of("date", "actual").map((i) => [i.kind, i.day]));
     for (const { text } of of("vessel")) [fields.vessel, fields.voyage] = JSON.parse(text) as [string, string];
     if (Object.keys(fields).length > 0) {
@@ -82,7 +103,6 @@ class MasterJobReadingService {
       }
     }
     await this.keepEvents(of("event"), new Map(houses.map((h) => [h.id, h])), actor);
-    return { kept: items.length, datesMoved: of("vessel", "date", "actual").length > 0 };
   }
 
   private async keepEvents(items: readonly ReadItem[], houses: ReadonlyMap<string, ShipmentRecord>, { companyID: companyId, userID }: Actor): Promise<void> {

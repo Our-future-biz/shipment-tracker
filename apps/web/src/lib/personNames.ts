@@ -33,6 +33,16 @@ export const emailBehind = (value: string | null | undefined, names: PeopleNames
 };
 
 /**
+ * A hand-over's line of a history (shipments lib/handOver: "<from> → <to>; Holiday Cover <from> → <to>: <reason>") with
+ * its people by name; an e-mail no user has stays. The reason is left as it was typed.
+ */
+export function handOverValue(line: string, names: PeopleNames): string {
+  const end = line.indexOf(": ");
+  const people = end < 0 ? line : line.slice(0, end);
+  return people.replace(/[^\s;→]+@[^\s;→]+/g, (email) => nameOf(email, names)) + line.slice(people.length);
+}
+
+/**
  * A person as text for the list's Filters and its CSV export: the name with the stored e-mail in
  * brackets ("Eva Malá (eva@firm.cz)"), so a filter finds the person by either and the export reads as
  * the cell does (mock test S21-061). A value no named user has stays as it is stored.

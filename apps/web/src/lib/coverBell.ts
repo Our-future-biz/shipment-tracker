@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 
 type CoverNotice = interfaces.CoverNotesNotice;
+type CoverMasterJob = interfaces.CoverMasterJobNotice;
 
 /** A line of the bell's "Shipments you now cover": one shipment, or the many of a hand-over together. */
 export interface CoverLine {
@@ -13,6 +14,7 @@ export interface CoverLine {
   href: string;
   /** Read once it is opened. */
   shipmentIds: string[];
+  masterJobIds?: string[];
 }
 
 /** So many shipments with nothing to do, or more, handed over by one person in one role make one line. */
@@ -55,5 +57,25 @@ export function coverLines(notices: readonly CoverNotice[]): CoverLine[] {
         shipmentIds: all.map((x) => x.shipmentId),
       },
     ];
+  });
+}
+
+/** The lines of master jobs: one for each, or one for all that one person gave the user in one role. */
+export function coverMasterJobLines(notices: readonly CoverMasterJob[]): CoverLine[] {
+  const handOvers = new Map<string, CoverMasterJob[]>();
+  for (const n of notices) handOvers.set(`${n.role}|${n.by}`, [...(handOvers.get(`${n.role}|${n.by}`) ?? []), n]);
+  return [...handOvers].map(([handOver, all]) => {
+    const [{ masterJobId, mczNumber, role, by, at }] = all as [CoverMasterJob];
+    const one = all.length === 1;
+    return {
+      key: one ? masterJobId : `master:${handOver}`,
+      title: one ? `Handed over to you · ${mczNumber}` : `${all.length} master jobs handed over to you`,
+      text: one ? `You are now its ${role}` : `You are now their ${role}: ${all.slice(0, NAMED).map((n) => n.mczNumber).join(" · ")}${all.length > NAMED ? " · …" : ""}`,
+      by,
+      at,
+      href: one ? `/master-jobs?open=${masterJobId}` : "/master-jobs?mine=1",
+      shipmentIds: [],
+      masterJobIds: all.map((n) => n.masterJobId),
+    };
   });
 }

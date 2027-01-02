@@ -74,6 +74,11 @@ interface MasterJobUpdateRequest extends MasterJobFields {
    * save is refused, nothing saved: code failed_precondition, details { duplicateMasterBol: { id, mczNumber } }. Not stored.
    */
   confirmDuplicateMasterBol?: boolean;
+  /**
+   * The user was told which containers are not on a shipment they are assigned to, and makes it a Full Load all the same.
+   * Without it such a save is refused, nothing saved: code failed_precondition, details { missingOnShipments }. Not stored.
+   */
+  confirmMissingContainers?: boolean;
 }
 
 interface MasterJobUpdateResponse {
@@ -84,8 +89,8 @@ interface MasterJobUpdateResponse {
 export const masterJobUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/master-jobs/:masterJobId" },
   async (req: MasterJobUpdateRequest): Promise<MasterJobUpdateResponse> => {
-    const { masterJobId, expected, fromReading, confirmDuplicateMasterBol, ...data } = req;
+    const { masterJobId, expected, fromReading, confirmDuplicateMasterBol, confirmMissingContainers, ...data } = req;
     const auth = getAuthData()!;
-    return { masterJob: await masterJobService.update(masterJobId, auth.companyID, data, auth.userID, auth, { expected, fromReading, confirmDuplicateMasterBol }) };
+    return { masterJob: await masterJobService.update(masterJobId, auth.companyID, data, auth.userID, auth, { expected, fromReading, confirmDuplicateMasterBol, confirmMissingContainers }) };
   },
 );

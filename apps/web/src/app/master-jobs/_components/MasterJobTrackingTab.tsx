@@ -5,11 +5,11 @@ import { useState } from "react";
 import { Alert, Button, Spin } from "antd";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAddMasterJobDetention, useMasterJobBoxes, useMasterJobCostLines, type MasterJobTrackedBox, type MasterJobWarehouseBox } from "@/hooks/useMasterJobBoxes";
+import { useAddMasterJobDetention, useUpdateMasterJobDetention, useMasterJobBoxes, useMasterJobCostLines, type MasterJobTrackedBox, type MasterJobWarehouseBox } from "@/hooks/useMasterJobBoxes";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
-import { DETENTION_CODE, clockStatus, detentionLineOn, freeTimeWords } from "@/lib/freeTime";
+import { DETENTION_CODE, clockStatus, detentionDaysBehind, detentionLineOf, freeTimeWords } from "@/lib/freeTime";
 import { BTN_BAR, CARD, EMPTY, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { differsWords, vgmWords, warehouseWarnings, warehouseWords } from "../_lib/trackedBox";
 import { BoxFreeTimeModal } from "./BoxFreeTimeModal";
@@ -168,7 +168,7 @@ function TrackedBoxes({ masterJob, onOpen, hasContainerTab }: MasterJobTrackingT
           </ul>
         </SectionCard>
       )}
-      {recording && <BoxMilestoneModal masterJobId={masterJob.id} {...recording} boxes={boxes} onClose={() => setRecording(null)} />}
+      {recording && <BoxMilestoneModal masterJob={masterJob} {...recording} boxes={boxes} onClose={() => setRecording(null)} />}
       {timing && <BoxFreeTimeModal masterJobId={masterJob.id} containerNumber={timing} boxes={boxes} onClose={() => setTiming(null)} />}
     </div>
   );
@@ -176,24 +176,40 @@ function TrackedBoxes({ masterJob, onOpen, hasContainerTab }: MasterJobTrackingT
 
 const freeTimeText = ({ freeTime, clock }: MasterJobTrackedBox): string => freeTimeWords({ ...freeTime, ...clock });
 
-/** The clock in a colour with its last day; once the carrier charges, the way to the cost line, added once for the container. */
+/** The clock in a colour with its last day; once the carrier charges, the way to the cost line: added once for the container, and brought up to date as the days go on, by who may record on it. */
 function ClockCell({ masterJobId, box, boxes, onOpenCosts }: { masterJobId: string; box: MasterJobTrackedBox; boxes: number; onOpenCosts: () => void }) {
   const { clock } = box;
   const over = clock.chargeableDays > 0;
   const { data: costs, isError } = useMasterJobCostLines(masterJobId, over);
   const addDetention = useAddMasterJobDetention(masterJobId);
   const status = clockStatus({ ...clock, freeTimeFrom: box.freeTime.freeTimeFrom });
+  const updateDetention = useUpdateMasterJobDetention(masterJobId);
+  const line = costs && detentionLineOf(costs.lines, box.containerNumber, boxes, DETENTION_CODE);
+  const behind = line ? detentionDaysBehind(line, clock.chargeableDays) : null;
   const why = costs ? "" : isError ? "Could not load the costs: try again later" : "Loading the costs…";
   return (
     <td className={TD}>
       {status.tone ? <Pill tone={status.tone}>{status.text}</Pill> : <span className={HINT}>{status.text}</span>}
       {clock.lastFreeDay && <span className={`${HINT} block tabular-nums`}>Last free day {formatDate(clock.lastFreeDay)}</span>}
       {over &&
-        (costs && detentionLineOn(costs.lines, box.containerNumber, boxes, DETENTION_CODE) ? (
-          <button type="button" onClick={onOpenCosts} className={`${TEXT_BUTTON} text-[12px]`}>
-            On Costs
-          </button>
-        ) : (
+        (line ? (
+          <>
+            <button type="button" onClick={onOpenCosts} className={`${TEXT_BUTTON} text-[12px]`}>
+              {behind === null ? "On Costs" : `On Costs: ${behind === 1 ? "1 day" : `${behind} days`}, now ${clock.chargeableDays}`}
+            </button>
+            {behind !== null && box.mayRecord && (
+              <button
+                type="button"
+                disabled={updateDetention.isPending}
+                onClick={() => updateDetention.mutate({ line, box })}
+                className={`${BTN_BAR} mt-1`}
+                title="Puts the days there are now on the cost line. Process the split again after it"
+              >
+                Update the days
+              </button>
+            )}
+          </>
+        ) : !box.mayRecord ? null : (
           <button
             type="button"
             disabled={!!why || addDetention.isPending}

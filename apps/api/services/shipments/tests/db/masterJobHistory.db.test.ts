@@ -39,7 +39,7 @@ describe("a master job's history", () => {
     const companyId = randomUUID();
     const actor = { userID: USER, companyID: companyId, role: "manager" };
     const [mj, done] = [await masterJobRepository.createWithMczNumber(companyId, "eva@test.cz", { personInCharge: "jan@test.cz" }, undefined, USER), await masterJobRepository.createWithMczNumber(companyId, "", { personInCharge: "jan@test.cz" })];
-    await db.insert(shipmentTable).values({ companyId, jobNumber: "CZLCL00000009", masterJobId: done.id, status: "Cancelled Shipment" });
+    await db.insert(shipmentTable).values({ companyId, jobNumber: "CZLCL00000009", masterJobId: done.id, status: "Booked", invoicingStatus: "Invoiced" });
     const listed = await handOverService.jobsOf(companyId, "jan@test.cz");
     expect(listed).toMatchObject({ total: 0, masterJobsTotal: 1, masterJobs: [{ id: mj.id, jobNumber: mj.mczNumber }] });
     const asked = { shipmentIds: [], masterJobIds: [mj.id], handledBy: "eva@test.cz", reason: "Jan is ill" };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Badge, Input, Popover } from "antd";
 import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -43,8 +43,8 @@ import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
 import { TRUCKING_APPROVALS_HREF, TRUCKING_APPROVALS_UNREAD, truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "@/lib/truckingBell";
-import { useCoverLineRead, useCoverNotesBell, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
-import { coverLines, type CoverLine } from "@/lib/coverBell";
+import { useCoverLineRead, useCoverNotesBell, type CoverMasterJobNotice, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
+import { coverLines, coverMasterJobLines, type CoverLine } from "@/lib/coverBell";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
 import { fold } from "@/lib/fold";
@@ -303,7 +303,7 @@ export function NotificationBell() {
   const { mutate: markTrackingRead } = useTrackingMarkRead();
   // Shipments somebody else made this user the Handled By or Holiday Cover of, with their open to-dos if any,
   // until the user opens the line or the shipment's Notes To-Do tab (the server lists them only until then).
-  const { notices: coverNotices, hasLoaded: coverLoaded } = useCoverNotesBell();
+  const { notices: coverNotices, masterJobs: coverMasterJobs, hasLoaded: coverLoaded } = useCoverNotesBell();
   const { mutate: markCoverRead } = useCoverLineRead();
   // Margin questions this user is told about (the owner's manager, or an admin once it waits
   // long), and managers' answers to their questions or quotes (Council Outlay 6).
@@ -384,10 +384,11 @@ export function NotificationBell() {
   const unreadTracking = trackingNotices.filter((n) => n.unread);
   const unreadTrucking = truckingNotices.filter((n) => !n.read);
   const truckingShown = (view === "unread" ? unreadTrucking : truckingNotices).filter((n) => matchesAll(query, n.tripRef, n.text, n.haulierName));
-  const trackingShown = (view === "unread" ? unreadTracking : trackingNotices).filter((n) => matchesAll(query, trackingTitle(n), n.text, n.by));
+  const trackingShown = (view === "unread" ? unreadTracking : trackingNotices).filter((n) => matchesAll(query, trackingTitle(n), n.text, n.by, ...(n.jobNumbers ?? [])));
   // Listed in both views: each stays until its tab is opened or its to-dos are finished.
   // Searched one by one, so a job is found by its number in a hand-over of many too.
   const coverShown = coverLines(coverNotices.filter((n) => coverLines([n]).some((l) => matchesAll(query, l.title, l.text, l.by))));
+  const coverMasterJobsShown = coverMasterJobLines(coverMasterJobs.filter((n) => coverMasterJobLines([n]).some((l) => matchesAll(query, l.title, l.text, l.by))));
   const unreadOfficeAnswers = officeAnswers.filter((a) => !a.answerSeenAt);
   const officeAnswersShown = (view === "unread" ? unreadOfficeAnswers : officeAnswers).filter((a) => matchesAll(query, officeAnswerTitle(a), officeAnswerText(a), a.decidedByName));
   const unreadReleaseAnswers = releaseAnswers.filter((a) => !a.answerSeenAt);
@@ -504,12 +505,12 @@ export function NotificationBell() {
   const seenCover = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!coverLoaded) return;
-    const keyOf = (n: CoverNotesNotice) => `${n.shipmentId}:${n.at}`;
+    const keyOf = (n: CoverNotesNotice | CoverMasterJobNotice) => `${"shipmentId" in n ? n.shipmentId : n.masterJobId}:${n.at}`;
     const before = seenCover.current;
-    const fresh = before ? coverNotices.filter((n) => !before.has(keyOf(n))) : [];
-    seenCover.current = new Set(coverNotices.map(keyOf));
-    for (const line of coverLines(fresh)) toast.notify({ title: line.title, description: line.text, type: "info" });
-  }, [coverNotices, coverLoaded, toast]);
+    const isFresh = (n: CoverNotesNotice | CoverMasterJobNotice) => !!before && !before.has(keyOf(n));
+    seenCover.current = new Set([...coverNotices, ...coverMasterJobs].map(keyOf));
+    for (const line of [...coverLines(coverNotices.filter(isFresh)), ...coverMasterJobLines(coverMasterJobs.filter(isFresh))]) toast.notify({ title: line.title, description: line.text, type: "info" });
+  }, [coverNotices, coverMasterJobs, coverLoaded, toast]);
 
   // The same for answers about a Customs Office.
   const seenOfficeAnswers = useRef<Set<string> | null>(null);
@@ -725,7 +726,7 @@ export function NotificationBell() {
     importInstructions.length +
     agentBookings.length + agentWork.waiting.length + agentWork.acts.length + (toLookAt.count > 0 ? 1 : 0) +
     approvalChats.length +
-    unreadTracking.length + unreadTrucking.length + coverLines(coverNotices).length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + unreadTrucking.length + coverLines(coverNotices).length + coverMasterJobLines(coverMasterJobs).length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers", () => {
       if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
@@ -783,7 +784,7 @@ export function NotificationBell() {
   };
   const openCover = (line: CoverLine) => {
     // Seen here, not only once the tab opens: the shipment may open on another tab.
-    go(line.href, () => markCoverRead(line.shipmentIds));
+    go(line.href, () => markCoverRead(line));
   };
   const openPayableBooked = (b: PayableNotice) => {
     go(apInvoiceHref(b.invoiceId), () => payableSeen.mutate([b.invoiceId]));
@@ -1243,16 +1244,19 @@ export function NotificationBell() {
           <span className="block text-[11px] text-slate-400 mt-0.5">{[n.haulierName, n.kind === "SELL_LIST_ENDING" ? "" : formatTime(n.at)].filter(Boolean).join(" · ")}</span>
         </button>
       ))}
-      {coverShown.length > 0 && <div className={headingClass}>Shipments you now cover</div>}
-      {coverShown.map((n) => (
-        <button key={`cover:${n.key}`} type="button" onClick={() => openCover(n)} className={rowClass}>
-          <span className="flex items-center gap-2">
-            <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-indigo-500" />
-            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{n.title}</span>
-          </span>
-          <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
-          <span className="block text-[11px] text-slate-400 mt-0.5">{[n.by, formatTime(n.at)].filter(Boolean).join(" · ")}</span>
-        </button>
+      {[...coverShown, ...coverMasterJobsShown].map((n, i) => (
+        <Fragment key={`cover:${n.key}`}>
+          {i === 0 && coverShown.length > 0 && <div className={headingClass}>Shipments you now cover</div>}
+          {i === coverShown.length && <div className={headingClass}>Master jobs you now cover</div>}
+          <button type="button" onClick={() => openCover(n)} className={rowClass}>
+            <span className="flex items-center gap-2">
+              <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-indigo-500" />
+              <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{n.title}</span>
+            </span>
+            <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
+            <span className="block text-[11px] text-slate-400 mt-0.5">{[n.by, formatTime(n.at)].filter(Boolean).join(" · ")}</span>
+          </button>
+        </Fragment>
       ))}
       {verdictsShown.length > 0 && <div className={headingClass}>Customs</div>}
       {verdictsShown.map((v) => (
@@ -1306,7 +1310,7 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + agentBookings.length + agentWork.waiting.length + agentWork.acts.length + toLookAt.count + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
+      {importInstructions.length + agentBookings.length + agentWork.waiting.length + agentWork.acts.length + toLookAt.count + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + coverMasterJobsShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

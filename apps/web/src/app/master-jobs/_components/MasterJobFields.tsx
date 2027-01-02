@@ -71,7 +71,7 @@ interface FieldCardProps {
   /** The rows, by column: two columns side by side, or one. */
   columns: MasterJobCardField[][];
   className?: string;
-  /** Rows left to "Show all": they fit the stage no more (S9). A card whose fields the user picked shows what they picked. */
+  /** Rows left to "Show all": empty, and they fit the stage no more (S9); also of a card whose fields the user picked, which says how many. */
   folded?: readonly string[];
   /** The card's anchor (jumpTo), e.g. for a jump to one of its rows that the field choice hides. */
   id?: string;
@@ -83,10 +83,10 @@ interface FieldCardProps {
  * choice is kept the same way (useCardFields). With nothing chosen every row shows.
  */
 export function MasterJobFieldCard({ cardId, icon, title, columns, className, id, folded = [] }: FieldCardProps) {
-  const { visibleKeys, isCustomised } = useCardFields();
+  const { visibleKeys } = useCardFields();
   const fields = columns.flat();
   const visible = visibleKeys(cardId, fields.map((f) => f.key));
-  const shown = shownColumns(columns, isCustomised(cardId) ? visible : visible.filter((key) => !folded.includes(key)));
+  const shown = shownColumns(columns, visible.filter((key) => !folded.includes(key)));
   const rows = (col: MasterJobCardField[]) => col.map((f) => <Fragment key={f.key}>{f.row}</Fragment>);
   return (
     <MasterJobCard
@@ -94,7 +94,7 @@ export function MasterJobFieldCard({ cardId, icon, title, columns, className, id
       icon={icon}
       title={title}
       className={className}
-      actions={<CardFieldTools cardId={cardId} icon={icon} title={title} fields={fields} renderRow={(f) => f.row} />}
+      actions={<CardFieldTools cardId={cardId} icon={icon} title={title} fields={fields} folded={folded} renderRow={(f) => f.row} />}
     >
       {shown.length > 1 ? (
         <div className={COLS2}>

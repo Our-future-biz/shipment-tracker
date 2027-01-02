@@ -228,7 +228,7 @@ class CoLoadingMasterJobService {
   /** Takes the Master Job off the sailing - the one shown (`seen`), not another one by now. The Master Job and its shipments stay as they are. */
   async unlink(id: string, actor: Actor, seen?: string): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
-    if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID);
+    if (!sailing.masterJobId) throw APIError.failedPrecondition("The Master Job was already unlinked from this sailing.");
     const was = (await masterJobRepository.mczNumbersByIds([sailing.masterJobId], actor.companyID)).get(sailing.masterJobId) ?? "";
     this.refuseOther({ id: sailing.masterJobId, mczNumber: was }, seen);
     if (!(await repo.clearMasterJob(sailing.id, actor.companyID, was, { id: actor.userID, name: await userNameOf(actor.userID) }, sailing.masterJobId)))

@@ -506,12 +506,8 @@ function outboxRow(m: GateMovementRow, kind: NewShipmentOutboxRecord["kind"], st
 class ContainerService {
   // ---------- read ----------
 
-  /**
-   * The containers as the screens show them. The Master Job of a box that has gone out is read only
-   * when `goneOutMasterJobs` asks for it (one container's page): the Containers tab read every Master
-   * Job ever used on each load, though only a box still here is judged against its line.
-   */
-  async items(rows: WarehouseContainerRecord[], companyId: string, now = new Date(), opts: { goneOutMasterJobs?: boolean } = {}): Promise<WarehouseContainerItem[]> {
+  /** The containers as the screens show them, each with what its Master Job says today, also once it has gone out. */
+  async items(rows: WarehouseContainerRecord[], companyId: string, now = new Date()): Promise<WarehouseContainerItem[]> {
     const links = await containerPositionRepository.listForContainers(
       rows.map((c) => c.id),
       companyId,
@@ -533,7 +529,7 @@ class ContainerService {
     const byId = new Map(movements.map((m) => [m.id, m]));
     const [sailings, masterJobs] = await Promise.all([
       sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x)),
-      masterJobsFor(rows.filter((c) => !c.gateOutAt || opts.goneOutMasterJobs).map((c) => c.masterJobId).filter((x): x is string => !!x)),
+      masterJobsFor(rows.map((c) => c.masterJobId).filter((x): x is string => !!x)),
     ]);
     const linePositions = await gateMovementRepository.listForShipments(
       rows.filter((c) => containerKind(c.direction) === "import" || (!c.closedAt && !c.gateOutAt)).flatMap((c) => lineOf(c, masterJobs) ?? []),
@@ -584,7 +580,7 @@ class ContainerService {
     const boxes = rows.map((c) => {
       const houses = stuffed.filter((l) => l.containerId === c.id).map((l) => live.get(l.movementId)).filter((m): m is GateMovementRow => !!m);
       const vgm = containerVgm(c, houses.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })));
-      return { masterJobId: c.masterJobId!, number: c.number, vgmSent: vgm.sent, sentDiffers: vgm.sentDiffers, gateOutAt: iso(c.gateOutAt) };
+      return { masterJobId: c.masterJobId!, number: c.number, vgmSent: vgm.sent, sentDiffers: vgm.sentDiffers, nowKg: vgm.vgmKg, gateOutAt: iso(c.gateOutAt) };
     });
     return { boxes };
   }
@@ -625,7 +621,7 @@ class ContainerService {
   async detail(id: string, companyId: string): Promise<WarehouseContainerItem> {
     const c = await containerRepository.findById(id, companyId);
     if (!c) throw APIError.notFound("Container not found");
-    return (await this.items([c], companyId, new Date(), { goneOutMasterJobs: true }))[0]!;
+    return (await this.items([c], companyId))[0]!;
   }
 
   /**

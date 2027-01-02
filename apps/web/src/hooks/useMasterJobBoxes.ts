@@ -47,6 +47,33 @@ export function useMasterJobCostLines(masterJobId: string, enabled: boolean) {
   return useQuery({ queryKey: masterJobCostsKey(masterJobId), queryFn: () => api.invoicing.invoicingMasterJobCosts(masterJobId), enabled });
 }
 
+/** Brings a container's detention line to the days counted by now. Held to the days and words it had: a colleague's are not written over. */
+export function useUpdateMasterJobDetention(masterJobId: string) {
+  const queryClient = useQueryClient();
+  const message = useMessages();
+  const costsKey = masterJobCostsKey(masterJobId);
+  return useMutation({
+    mutationKey: [...MASTER_JOB_COSTS_WRITE_KEY, masterJobId],
+    scope: { id: `master-job-costs:${masterJobId}` },
+    mutationFn: ({ line, box: { containerNumber, clock } }: { line: interfaces.MasterJobCostItem; box: Pick<MasterJobTrackedBox, "containerNumber" | "clock"> }) => {
+      const now = { realQty: String(clock.chargeableDays), description: detentionLineText(containerNumber, clock.chargeableDays, clock.lastFreeDay) };
+      return writeOrLookAgain(
+        () => api.invoicing.invoicingMasterJobCostUpdate(masterJobId, line.id, { ...now, was: { realQty: line.realQty ?? "", description: line.description ?? "" } }),
+        () => api.invoicing.invoicingMasterJobCosts(masterJobId),
+        (view) => view.lines.some((l) => l.id === line.id && l.description === now.description && Number(l.realQty) === clock.chargeableDays),
+      );
+    },
+    onSuccess: (view) => {
+      queryClient.setQueryData(costsKey, view);
+      refreshAfterMasterJobCosts(queryClient);
+    },
+    onError: (err) => {
+      message.error(`Could not update the detention: ${apiErrorMessage(err)}`);
+      void queryClient.invalidateQueries({ queryKey: costsKey });
+    },
+  });
+}
+
 // The ids of the lines whose adding was not answered, by master job and container: sent again with it, a line is added once.
 const unanswered = new Map<string, string>();
 

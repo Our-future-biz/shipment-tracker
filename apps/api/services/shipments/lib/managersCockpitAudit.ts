@@ -39,7 +39,9 @@ export const isAuditKey = (value: string): value is AuditKey => (AUDIT_KEYS as r
 /** One thing that happened, as the line counts it and its drill-down lists it. */
 export interface AuditEntry {
   key: AuditKey;
+  /** "" for a master job's. */
   shipmentId: string;
+  masterJobId?: string;
   jobNumber: string;
   /** Who did it, by e-mail (a request's answer: as they were named then); "" when not known. */
   who: string;
@@ -187,7 +189,7 @@ function historyEntry(row: HistoryRow, rows: readonly HistoryRow[], emailOf: Rea
     }
     case HAND_OVER_FIELD:
       // One line per job of a manager's hand-over (lib/handOver handOverLine): "<from> → <to>: <reason>".
-      return { key: "handed_over", what: `Handed over · ${after}` };
+      return { key: "handed_over", what: handedOver(after) };
     case CUTOFF_DISMISSED_FIELD:
       // A missed cut-off dismissed (lib/cutoffDismissals). Taking a dismissal back is written under
       // the same field, with the dismissal as its old value: only the dismissal counts.
@@ -196,6 +198,21 @@ function historyEntry(row: HistoryRow, rows: readonly HistoryRow[], emailOf: Rea
       return row.field.startsWith(TASK_FIELD_PREFIX) && before ? { key: "tick_taken_back", what: `Tick "${row.field.slice(TASK_FIELD_PREFIX.length)}" ${after || "taken back"}` } : null;
   }
 }
+
+/** A hand-over of a master job, from its own history. */
+export interface MasterJobHandOverRow {
+  masterJobId: string;
+  mczNumber: string;
+  userId: string | null;
+  newValue: string | null;
+  changedAt: Date;
+}
+
+const handedOver = (line: string) => `Handed over · ${line}`;
+
+/** The master jobs handed over, counted with the jobs. */
+export const masterJobHandOverEntries = (rows: readonly MasterJobHandOverRow[], emailOf: ReadonlyMap<string, string> | null): AuditEntry[] =>
+  rows.map((r) => ({ key: "handed_over", shipmentId: "", masterJobId: r.masterJobId, jobNumber: r.mczNumber, what: handedOver(text(r.newValue)), who: emailOf?.get(r.userId ?? "") ?? "", at: r.changedAt }));
 
 /**
  * The history rows as entries of the line, in the rows' order. `emailOf`: the company's users, id
@@ -308,7 +325,7 @@ export function auditLine(entries: readonly AuditEntry[], known: readonly AuditK
 export function auditList(entries: readonly AuditEntry[], key: AuditKey, cut = false): ManagersAuditList {
   const mine = entries.filter((e) => e.key === key).sort((a, b) => b.at.getTime() - a.at.getTime() || a.jobNumber.localeCompare(b.jobNumber));
   return {
-    rows: mine.slice(0, AUDIT_LIST_LIMIT).map((e) => ({ shipmentId: e.shipmentId, jobNumber: e.jobNumber, who: e.who, at: e.at.toISOString(), what: e.what })),
+    rows: mine.slice(0, AUDIT_LIST_LIMIT).map((e) => ({ shipmentId: e.shipmentId, ...(e.masterJobId ? { masterJobId: e.masterJobId } : {}), jobNumber: e.jobNumber, who: e.who, at: e.at.toISOString(), what: e.what })),
     capped: cut || mine.length > AUDIT_LIST_LIMIT,
   };
 }

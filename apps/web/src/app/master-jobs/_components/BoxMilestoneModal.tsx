@@ -5,13 +5,14 @@ import { Alert, Button, Checkbox, DatePicker, Input } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { AppModal } from "@/components/AppModal";
 import { useMasterJobBoxActions, type MasterJobTrackedBox } from "@/hooks/useMasterJobBoxes";
+import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
 import { addDays, businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { BOX_GONE, differsWords, recordable, replacedDays } from "../_lib/trackedBox";
+import { BOX_GONE, beforeVoyage, differsWords, recordable, replacedDays } from "../_lib/trackedBox";
 
 interface BoxMilestoneModalProps {
-  masterJobId: string;
+  masterJob: MasterJobItem;
   containerNumber: string;
   kind: string;
   boxes: readonly MasterJobTrackedBox[];
@@ -19,8 +20,8 @@ interface BoxMilestoneModalProps {
 }
 
 /** The day something happened to a container, recorded once for every shipment in it; also corrected or taken back here. */
-export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, onClose }: BoxMilestoneModalProps) {
-  const { setMilestone } = useMasterJobBoxActions(masterJobId);
+export function BoxMilestoneModal({ masterJob, containerNumber, kind, boxes, onClose }: BoxMilestoneModalProps) {
+  const { setMilestone } = useMasterJobBoxActions(masterJob.id);
   // The containers as they were when the window opened; once a save is refused as changed meanwhile, as they are now.
   const [opened] = useState(boxes);
   const [refused, setRefused] = useState(false);
@@ -37,6 +38,8 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
 
   const chosen = all && !takingBack ? seen : box ? [box] : [];
   const replaced = takingBack ? [] : replacedDays(chosen, kind, day);
+  // Only a day that is not recorded as it is already.
+  const odd = takingBack || day === milestone?.day ? "" : beforeVoyage(day, masterJob);
   const save = () => {
     setError(null);
     setMilestone.mutate(
@@ -73,7 +76,7 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
           <span className="ml-auto flex gap-2">
             <Button disabled={setMilestone.isPending} onClick={takingBack ? () => setTakingBack(false) : onClose}>{takingBack ? "Back" : "Cancel"}</Button>
             <Button type="primary" danger={takingBack} loading={setMilestone.isPending} disabled={chosen.length === 0 || (takingBack ? !reason.trim() : !day)} onClick={save}>
-              {takingBack ? "Take back" : "Save"}
+              {takingBack ? "Take back" : odd ? "Save anyway" : "Save"}
             </Button>
           </span>
         </div>
@@ -102,6 +105,7 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
                 disabledDate={(d) => d.format("YYYY-MM-DD") > addDays(businessToday(), 1)}
               />
             </div>
+            {odd && <Alert type="warning" showIcon message="Is this right?" description={`${odd}.`} />}
             {replaced.length > 0 && <Alert type="warning" showIcon message="Saving replaces the day there is now" description={replaced.map((r) => <div key={r}>{r}</div>)} />}
             {box && (
               <p className={`${HINT} m-0`}>

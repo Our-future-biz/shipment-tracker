@@ -29,22 +29,23 @@ export function kindToTell(c: CustomerToTell): NoticeKindValue {
   return "status";
 }
 
-/** A tick: what there was to tell and by which dates, as the person saw it. */
+/** A tick: what there was to tell, to whom and by which dates, as the person saw it. */
 export interface Tick {
   kind: NoticeKindValue;
   toTell: boolean;
+  party: Party;
   dates: string;
 }
-export const tickOf = (c: CustomerToTell): Tick => ({ kind: kindToTell(c), toTell: isToTell(c), dates: JSON.stringify(datesOf(c)) });
+export const tickOf = (c: CustomerToTell, party: Party): Tick => ({ kind: kindToTell(c), toTell: isToTell(c), party, dates: JSON.stringify(datesOf(c)) });
 
 /**
- * Whether a tick still says what was ticked: gone once the customer was told meanwhile or a date changed. `again`: refused
- * as told already, so only the dates count - it may be recorded all the same.
+ * Whether a tick still says what was ticked: gone once the customer was told meanwhile, a date changed or another one is to
+ * be told. `again`: refused as told already, so only the dates and who is told count - it may be recorded all the same.
  */
-export function tickStands(c: CustomerToTell, tick: Tick | undefined, again: boolean): boolean {
+export function tickStands(c: CustomerToTell, party: Party, tick: Tick | undefined, again: boolean): boolean {
   if (!tick) return false;
-  const now = tickOf(c);
-  return tick.dates === now.dates && (again || (tick.kind === now.kind && tick.toTell === now.toTell));
+  const now = tickOf(c, party);
+  return tick.party === party && tick.dates === now.dates && (again || (tick.kind === now.kind && tick.toTell === now.toTell));
 }
 
 /** Why the row can't be ticked, or null. */

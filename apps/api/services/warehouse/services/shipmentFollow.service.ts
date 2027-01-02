@@ -79,6 +79,7 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
             originalsReceivedDate: shipment.originalsReceivedDate,
             telexReleaseReceivedDate: shipment.telexReleaseReceivedDate,
             deliveryOrderDate: shipment.deliveryOrderDate,
+            masterJobRelease: shipment.masterJobRelease,
             // What there is to wait for at all: an air waybill or a sea waybill has no originals (Test Council S3-Q5).
             freightMode: shipment.freightMode,
             houseBolType: shipment.houseBolType,

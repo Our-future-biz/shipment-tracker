@@ -94,7 +94,8 @@ export function ontoNotes(
     notes.push("The line is out of the split, so the cost stays on the master job and no shipment gets a part. To share it out, tick In split on the master job's Costs.");
   } else {
     const left = leftCents(asked.total, parts);
-    if (left > 0) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it goes to no shipment: a billed shipment keeps what it was billed with, and one with this cost from Trucking gets no part.`);
+    // With no shipment on the master job the whole cost waits there, which the page says by itself.
+    if (left > 0 && parts.length > 0) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it goes to no shipment: a billed shipment keeps what it was billed with, and one with this cost from Trucking gets no part.`);
     if (left < 0) notes.push(`The shipments come to ${sum((-left / 100).toFixed(2), asked.currency)} more than the invoice: the billed ones keep what they were billed with.`);
   }
   const open = lines.filter((l) => l.id !== ontoLineId && l.real === null && l.est !== null);

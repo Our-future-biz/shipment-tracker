@@ -116,8 +116,10 @@ export const leavesInvoicedStatus = (before: string | null | undefined, data: { 
 // "2026-11-19" → "19.11.2026", as the screens write a day.
 const shownDay = (day: string) => day.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1");
 
-/** The release dates, on a shipment (its own release) and on a master job (the carrier's), by the names a refusal gives them. */
+/** The release dates of a shipment (its own release), by the names a refusal gives them. */
 export const BL_DATES = { originalsReceivedDate: "Originals Received", telexReleaseReceivedDate: "Telex Release Received", deliveryOrderDate: "Delivery Order" } as const;
+/** The same dates on a master job: the carrier's release, named as its page names it (web master-jobs/_lib/fieldLabels RELEASE_ROWS). */
+export const CARRIER_BL_DATES = { originalsReceivedDate: "Carrier's Originals Received", telexReleaseReceivedDate: "Carrier's Telex Release", deliveryOrderDate: "Carrier's Delivery Order" } as const;
 export const BL_DATE_FIELDS = Object.keys(BL_DATES) as (keyof typeof BL_DATES)[];
 
 /**

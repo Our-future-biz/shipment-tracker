@@ -67,6 +67,9 @@ describe("the standing of master jobs", () => {
     const full = await missing("Full Load");
     expect(full.containerNumbers).toEqual(["TESU2061527"]);
     expect(full.marks.some((m) => m.key === "no_container")).toBe(false);
+    // One that goes and has none typed in yet stands for a missing number.
+    repo.houses.mockResolvedValue([house("1"), house("3")]);
+    expect((await missing("Full Load")).marks.some((m) => m.key === "no_container")).toBe(true);
     // With no Load Type of its own it goes by its shipments', until it has containers itself.
     repo.houses.mockResolvedValue([house("1", { loadType: "Full Load" }), house("2", { status: "Cancelled Shipment", loadType: "Full Load" })]);
     expect((await missing("")).marks.some((m) => m.key === "no_container")).toBe(false);

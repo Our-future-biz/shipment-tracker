@@ -5,12 +5,14 @@ import { isUuid } from "../../../lib/uuid";
 import type { MasterJobCostsChangedEvent } from "../../invoicing/topics";
 import type { MasterJobHistoryPage, MasterJobNote } from "../interfaces/interfaces";
 import { SAILING_NOTE_MAX } from "../lib/coLoadingLog";
+import { closedServiceError } from "../lib/coLoadingService";
 import { MASTER_JOB_COST_EVENTS, MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { isDetailsManager } from "../lib/shipmentEditRule";
 import { FORMER_USER, historyLimit, historyValue } from "../lib/shipmentHistory";
 import { userNameOf } from "../lib/userName";
 import { NoteChangedMeanwhile } from "../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
+import { coLoadingServiceRepository } from "../repositories/coLoadingService.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import type { MasterJobRecord } from "../schemas/masterJob.schema";
@@ -41,6 +43,8 @@ class MasterJobHistoryService {
     return {
       mczNumber: masterJob.mczNumber,
       deleted: masterJob.deletedAt !== null,
+      freightMode: masterJob.freightMode,
+      tradeDirection: masterJob.tradeDirection,
       costsShown,
       entries: shown.map((r) => {
         const [was, now] = [historyValue(r.oldValue), historyValue(r.newValue)];
@@ -86,7 +90,8 @@ class MasterJobHistoryService {
   async noteOf(masterJob: MasterJobRecord): Promise<MasterJobNote> {
     const sailing = await coLoadingSailingRepository.sailingOfMasterJob(masterJob.id, masterJob.companyId);
     const { note, noteByName, noteAt } = sailing ?? masterJob;
-    return { note, byName: noteByName, at: noteAt ? noteAt.toISOString() : null, ofSailing: sailing !== null, ownNote: sailing ? masterJob.note : "" };
+    const service = sailing ? await coLoadingServiceRepository.get(sailing.serviceId, masterJob.companyId) : null;
+    return { note, byName: noteByName, at: noteAt ? noteAt.toISOString() : null, ofSailing: sailing !== null, ownNote: sailing ? masterJob.note : "", locked: service && closedServiceError(service) ? `The note can't be changed: its sailing's service "${service.name}" is closed` : "" };
   }
 
   /** Writes the note where it is kept; "" clears it. `expected`: the note the page showed, so a colleague's is not written over unseen. */

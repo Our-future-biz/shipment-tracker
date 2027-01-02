@@ -33,6 +33,14 @@ const costText = (amount: string | null | undefined, qty: string | null | undefi
 
 const quoted = (text: string | undefined) => (text?.trim() ? `"${text.trim().length > 80 ? `${text.trim().slice(0, 80)}…` : text.trim()}"` : "none");
 
+/** The vendor as it is now: with only its supplier changed the name is the same, so what became of the link is said. */
+function vendorText(now: MasterJobLineAsRead, was: MasterJobLineAsRead, moved: ReadonlySet<string>): string {
+  const name = `Vendor ${quoted(now.vendor)}`;
+  if (moved.has("vendor") || !moved.has("supplierCustomerId")) return name;
+  if (!now.supplierCustomerId) return `${name}, no longer linked to the Customer Database`;
+  return was.supplierCustomerId ? `${name}, linked to another supplier of the Customer Database` : `${name}, linked to the Customer Database`;
+}
+
 /** What the line has now where the screen showed something else, in words: "Real Cost 1,000.00 EUR, Invoice number "FV-1"". */
 export function changedNow(now: MasterJobLineAsRead, was: MasterJobLineAsRead): string {
   const moved = new Set<string>(movedOn(comparable(now), comparable(was)));
@@ -40,7 +48,7 @@ export function changedNow(now: MasterJobLineAsRead, was: MasterJobLineAsRead): 
   return [
     any("category") && `Category ${now.category ? chargeLabel(now.category) : "none"}`,
     any("description") && `Description ${quoted(now.description)}`,
-    any("vendor", "supplierCustomerId") && `Vendor ${quoted(now.vendor)}`,
+    any("vendor", "supplierCustomerId") && vendorText(now, was, moved),
     any("estQty", "estAmount", "estCurrency") && `Est. Amount ${costText(now.estAmount, now.estQty, now.estCurrency)}`,
     any("realQty", "realAmount", "realCurrency") && `Real Cost ${costText(now.realAmount, now.realQty, now.realCurrency)}`,
     any("invoiceNumber") && `Invoice number ${quoted(now.invoiceNumber)}`,

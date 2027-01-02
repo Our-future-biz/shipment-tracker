@@ -13,7 +13,7 @@ interface ConfirmModalProps {
   onConfirm: () => void;
   /** Text, or text with a part marked out (a bold reference). */
   title: React.ReactNode;
-  description: string;
+  description: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;

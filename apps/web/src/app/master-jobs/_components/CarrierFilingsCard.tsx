@@ -21,10 +21,10 @@ import { CarrierPapersModal } from "./CarrierPapersModal";
 export function CarrierFilingsCard({ masterJob }: { masterJob: MasterJobItem }) {
   const names = masterJobNamesOf(masterJob);
   const kind = freightKindOf(names.tradeDirection, names.freightMode);
-  return kind === "sea" || kind === "rail" ? <Filings masterJobId={masterJob.id} /> : null;
+  return kind === "sea" || kind === "rail" ? <Filings masterJobId={masterJob.id} byRail={kind === "rail"} /> : null;
 }
 
-function Filings({ masterJobId }: { masterJobId: string }) {
+function Filings({ masterJobId, byRail }: { masterJobId: string; byRail: boolean }) {
   const { data, isPending, isError, error, refetch } = useMasterJobFilings(masterJobId);
   const mark = useMarkMasterJobFiling(masterJobId);
   const message = useMessages();
@@ -49,7 +49,7 @@ function Filings({ masterJobId }: { masterJobId: string }) {
     <SectionCard
       title="Carrier filings"
       extra={
-        <button type="button" onClick={() => setWriting(true)} className={BTN_BAR} title="The shipping instruction, the VGM list and the cargo manifest">
+        <button type="button" onClick={() => setWriting(true)} className={BTN_BAR} title={byRail ? "The shipping instruction and the cargo manifest" : "The shipping instruction, the VGM list and the cargo manifest"}>
           For the carrier
         </button>
       }
@@ -130,7 +130,7 @@ function Filings({ masterJobId }: { masterJobId: string }) {
           </p>
         </>
       )}
-      {writing && <CarrierPapersModal masterJobId={masterJobId} onClose={() => setWriting(false)} />}
+      {writing && <CarrierPapersModal masterJobId={masterJobId} byRail={byRail} onClose={() => setWriting(false)} />}
     </SectionCard>
   );
 }

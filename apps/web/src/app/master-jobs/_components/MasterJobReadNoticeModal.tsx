@@ -65,7 +65,7 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
         keys: read.items.filter((i) => ticked.has(i.key)).map((i) => i.key),
         file: file ? { fileName: file.name, fileType: file.type, contentBase64: await fileToBase64(file) } : undefined,
       });
-      message.success(`${kept === 1 ? "1 fact" : `${kept} facts`} kept`);
+      message.success(kept === 0 ? `${file?.name ?? "The file"} is in Documents` : `${kept === 1 ? "1 fact" : `${kept} facts`} kept`);
       onKept(datesMoved);
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -90,8 +90,8 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
       <Button disabled={busy} onClick={() => setRead(null)}>Read another</Button>
       <div className="flex gap-2">
         <Button disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button type="primary" loading={keepNotice.isPending} disabled={ticked.size === 0} onClick={keep}>
-          Keep {ticked.size === 1 ? "1 fact" : `${ticked.size} facts`}
+        <Button type="primary" loading={keepNotice.isPending} disabled={ticked.size === 0 && !file} onClick={keep}>
+          {ticked.size === 0 && file ? "Keep the file only" : `Keep ${ticked.size === 1 ? "1 fact" : `${ticked.size} facts`}`}
         </Button>
       </div>
     </div>
@@ -125,7 +125,7 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
                 ))}
               </ul>
             )}
-            {file && read.items.length > 0 && <p className={`${HINT} m-0`}>{file.name} goes into the master job&apos;s Documents once, as a Carrier notice.</p>}
+            {file && <p className={`${HINT} m-0`}>{file.name} goes into the master job&apos;s Documents once, as a Carrier notice.</p>}
           </>
         )}
       </div>

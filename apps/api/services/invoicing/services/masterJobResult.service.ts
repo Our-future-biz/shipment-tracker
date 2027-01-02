@@ -36,7 +36,7 @@ class MasterJobResultService {
     const totals = new Map((await jobCostTotalsService.forMasterJobHouses(actor.companyID, masterJobId, jobs, cancelled)).map((t) => [t.shipmentId, t]));
     const rows = houses.flatMap((h) => {
       const of = totals.get(h.shipmentId);
-      return of ? [{ ...of, jobNumber: h.jobNumber, cancelled: !!h.cancelled, billed: billed.has(h.shipmentId) }] : [];
+      return of ? [{ ...of, jobNumber: h.jobNumber, cancelled: !!h.cancelled, leftBehind: !!h.leftBehind, billed: billed.has(h.shipmentId) }] : [];
     });
     const leftOver = money.leftOver.map((l) => {
       const rate = czkPer!(l.currency);

@@ -16,7 +16,8 @@ import { LOAD_TYPES, loadTypeLabel } from "@/lib/enums";
 import { answerLost } from "@/lib/masterJobLink";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { newMasterJobForm, newMasterJobRequest, type NewMasterJobForm } from "../_lib/newMasterJob";
+import { masterJobFieldLabel } from "../_lib/fieldLabels";
+import { copiedKeys, newMasterJobForm, newMasterJobRequest, type NewMasterJobForm } from "../_lib/newMasterJob";
 
 const optionsOf = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
 
@@ -96,6 +97,7 @@ export function NewMasterJobDialog({ open, from, onClose, onCreated }: NewMaster
 
   const air = isAirFreight(form.freightMode);
   const label = (key: string, sea: string) => modeLabel(key, sea, form);
+  const alsoCopied = from ? copiedKeys(from, form.freightMode).map((key) => masterJobFieldLabel(key, form)).join(", ") : "";
   const field = (name: string, input: React.ReactNode, hint?: string) => (
     <label className="flex min-w-0 flex-col gap-1.5">
       <span className={LABEL_TEXT}>{name}</span>
@@ -118,7 +120,7 @@ export function NewMasterJobDialog({ open, from, onClose, onCreated }: NewMaster
       title={from ? `Copy ${from.mczNumber}` : "New Master Job"}
       subtitle={
         from
-          ? "Takes the lane, the line, the depots and the equipment. Dates, B/L, booking, vessel and shipments are not copied."
+          ? `Takes what is filled in below${alsoCopied ? `, and ${alsoCopied}` : ""}. Dates, B/L, booking, vessel and shipments are not copied.`
           : "Nothing has to be filled in now."
       }
       footer={

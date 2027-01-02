@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { duplicateMasterBol } from "@/lib/duplicateMasterBol";
-import { colleaguesValues, dayWarning, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
+import { colleaguesValues, dayWarning, fieldSave, notSaved, partySave, rolledLock, syncedLock, undone, wasSaved } from "./fieldSave";
 
 const mj = (over: Partial<interfaces.MasterJobItem> = {}) =>
   ({ id: "m1", vessel: "ALFA", closingDate: "2026-12-20", closingTime: "12:00", totalWeightTons: "1.5", ...over }) as interfaces.MasterJobItem;
@@ -145,4 +145,9 @@ describe("the days of a master job", () => {
     expect(dayWarning(mj(), "actualDeparture", "2026-12-19")).toContain("before the cargo's Closing");
     expect(dayWarning(mj(), "actualDeparture", "2026-12-20")).toBe("");
   });
+});
+
+it("Rolled is closed while one of the shipments is not the person's to change, naming it", () => {
+  expect(rolledLock([])).toBe("");
+  expect(rolledLock([{ jobNumber: "CZLCL1" }, { jobNumber: "CZLCL2" }])).toMatch(/can change CZLCL1, CZLCL2$/);
 });

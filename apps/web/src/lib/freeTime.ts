@@ -56,15 +56,30 @@ export function clockStatus(c: ClockWords): { text: string; tone: "red" | "amber
 /** A container number as written in a line of text: no spaces, upper case. */
 const squeezed = (s: string) => s.replace(/\s+/g, "").toUpperCase();
 
+type DetentionLine = { category: string; description: string | null; containerNumber?: string };
+
 /**
- * Whether a detention cost line is already on Costs for this box: a line of the detention code that is
+ * The detention cost line already on Costs for this box: a line of the detention code that is
  * of the container - a master job's line says which, and keeps to it when the number is corrected - or
  * else names it (however spaced), or, on a job of one box, any detention line - its words may have been
  * rewritten since.
  */
-export function detentionLineOn(lines: readonly { category: string; description: string | null; containerNumber?: string }[], containerNumber: string, boxes: number, code: string): boolean {
+export function detentionLineOf<L extends DetentionLine>(lines: readonly L[], containerNumber: string, boxes: number, code: string): L | undefined {
   const detention = lines.filter((l) => l.category === code);
-  if (boxes === 1 && detention.length > 0) return true;
+  if (boxes === 1 && detention.length > 0) return detention[0];
   const number = squeezed(containerNumber);
-  return !!number && detention.some((l) => (l.containerNumber?.trim() ? squeezed(l.containerNumber) === number : squeezed(l.description ?? "").includes(number)));
+  return number ? detention.find((l) => (l.containerNumber?.trim() ? squeezed(l.containerNumber) === number : squeezed(l.description ?? "").includes(number))) : undefined;
+}
+
+export const detentionLineOn = (lines: readonly DetentionLine[], containerNumber: string, boxes: number, code: string): boolean => !!detentionLineOf(lines, containerNumber, boxes, code);
+
+/**
+ * The days a detention line was made with, while the clock has counted more since; null when it is up to date, or a person
+ * made it their own: other words or days than it was added with, or the carrier's invoice is in.
+ */
+export function detentionDaysBehind(line: { description: string | null; realQty: string | null; invoiceNumber: string; received: boolean }, chargeableDays: number): number | null {
+  const made = /^Detention \S+: (\d+) days after \S*$/.exec(line.description ?? "");
+  if (!made || line.received || line.invoiceNumber.trim()) return null;
+  const days = Number(made[1]);
+  return Number(line.realQty) === days && days < chargeableDays ? days : null;
 }

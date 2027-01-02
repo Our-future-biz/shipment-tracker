@@ -9,8 +9,10 @@ const mj = (over: object = {}) => ({ tradeDirection: "Import", pol: "Shanghai (C
 describe("the containers to price", () => {
   it("are those with a number and the planned ones without, else those of Equipment", () => {
     const planned = [{ type: "40' HC", containerNumber: "" }, { type: "20' DC", containerNumber: "MSKU1234565" }, { type: "", containerNumber: "" }];
-    expect(boxesToPrice([{ type: "20' GP" }], planned, "9 x 45' HQ")).toEqual([{ type: "20' DC", qty: 1, cargoKg: null }, { ...HC, qty: 1 }]);
-    expect(withoutType([{ type: "20' GP" }, { type: " " }], planned)).toBe(2);
+    expect(boxesToPrice([{ type: "20' GP", containerNumber: "MSKU1234565" }], planned, "9 x 45' HQ")).toEqual([{ type: "20' DC", qty: 1, cargoKg: null }, { ...HC, qty: 1 }]);
+    expect(withoutType([{ type: "20' GP", containerNumber: "MSKU1234565" }, { type: " ", containerNumber: "" }], planned)).toBe(2);
+    // A planned one taken off Containers again still ships.
+    expect(boxesToPrice([], planned, "")).toEqual([{ ...HC, qty: 1 }, { type: "20' DC", qty: 1, cargoKg: null }]);
     expect(boxesToPrice([], [], "2 x 40' HC")).toEqual([HC]);
     expect(boxesToPrice([], [], "")).toEqual([]);
   });

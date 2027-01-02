@@ -243,6 +243,11 @@ describe("a sailing's Master Job swapped by a colleague meanwhile", () => {
     expect(masterJobService.linkShipments).not.toHaveBeenCalled();
   });
 
+  it("says so when it was unlinked already", async () => {
+    repo.get.mockResolvedValue(sailing());
+    await expect(service.unlink(SAILING, USER, "mj-1")).rejects.toThrow("already unlinked");
+  });
+
   it("is, for the one shown - and for an older page that names none", async () => {
     for (const seen of ["mj-2", undefined]) {
       await service.unlink(SAILING, USER, seen);

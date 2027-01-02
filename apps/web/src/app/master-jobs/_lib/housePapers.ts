@@ -7,7 +7,7 @@ export type PaperKey = "bill" | "invoice" | "packingList" | "customs";
 export const PAPER_KEYS: readonly PaperKey[] = ["bill", "invoice", "packingList", "customs"];
 
 /** A paper as its cell shows it; no `text`: a dash. */
-export function paperCell(paper: MasterJobHousePaper | undefined, bill: string): { text: string; tone: PillTone; title: string | undefined } {
+export function paperCell(paper: MasterJobHousePaper | undefined, bill: string, houseBill = "House B/L"): { text: string; tone: PillTone; title: string | undefined } {
   const files = paper?.fileNames.join("\n");
   switch (paper?.state) {
     case "received":
@@ -15,7 +15,7 @@ export function paperCell(paper: MasterJobHousePaper | undefined, bill: string):
     case "declined":
       return { text: "Declined", tone: "red", title: `Declined by customs, a new one is needed:\n${files}` };
     case "master":
-      return { text: `Under the ${bill}`, tone: "slate", title: `It has no House B/L number, so this one is its bill:\n${files}` };
+      return { text: `Under the ${bill}`, tone: "slate", title: `It has no ${houseBill} number, so this one is its bill:\n${files}` };
     case "missing":
       return { text: "Missing", tone: "amber", title: undefined };
     case "not_needed":

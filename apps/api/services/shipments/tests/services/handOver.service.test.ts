@@ -131,6 +131,13 @@ describe("handing jobs over", () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
+  it("finds its own work when it is sent again after a lost answer: already so, not changed by somebody else", async () => {
+    jobs.set(id(1), job(1, { personInCharge: "eva@firma.cz" }));
+    const again = await handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill", shown: { [id(1)]: { handledBy: "jan@firma.cz", holidayCover: "" } } });
+    expect(again.skipped[0]!.why).not.toContain("meanwhile");
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
   it("takes a job named twice once", async () => {
     const result = await handOverService.handOver(manager, { shipmentIds: [id(1), id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill" });
     expect(result.changed).toBe(1);

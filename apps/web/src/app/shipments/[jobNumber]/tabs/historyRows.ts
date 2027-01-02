@@ -5,7 +5,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { isPersonField } from "@/lib/personFields";
 import { statusLabel } from "@/lib/shipmentStatus";
-import { nameOf, NO_NAMES, personShown, type PeopleNames } from "@/lib/personNames";
+import { handOverValue, NO_NAMES, personShown, type PeopleNames } from "@/lib/personNames";
 import { taskLabel } from "../_components/taskDefinitions";
 import { modeLabel, type JobMode } from "../freightModeFields";
 
@@ -288,15 +288,8 @@ export function customerToldValue(informedId: string | null | undefined, madeAt:
   return when ? `Told (remeasurement of ${when})` : "Told";
 }
 
-// The server's key of a hand-over's line (shipments lib/handOver): "<from> → <to>; Holiday Cover <from> → <to>: <reason>".
+// The server's key of a hand-over's line (shipments lib/handOver).
 const HAND_OVER = "handOver";
-
-/** A hand-over's line with its people by name, as "Who" has them; an e-mail no user has stays. The reason is left as it was typed. */
-export function handOverValue(line: string, names: PeopleNames): string {
-  const end = line.indexOf(": ");
-  const people = end < 0 ? line : line.slice(0, end);
-  return people.replace(/[^\s;→]+@[^\s;→]+/g, (email) => nameOf(email, names)) + line.slice(people.length);
-}
 
 export interface HistoryRow {
   id: string;

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, notInArray, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { MASTER_JOB_EVENTS, type MasterJobChange } from "../lib/masterJobHistory";
 import { masterJobTable, type MasterJobRecord } from "../schemas/masterJob.schema";
@@ -33,10 +33,10 @@ class MasterJobHistoryRepository {
   }
 
   /** The company's master job, a deleted one too: its history is what is left of it. */
-  async find(id: string, companyId: string): Promise<{ mczNumber: string; deletedAt: Date | null } | null> {
+  async find(id: string, companyId: string): Promise<Pick<MasterJobRecord, "mczNumber" | "deletedAt" | "freightMode" | "tradeDirection"> | null> {
     const m = masterJobTable;
     const [row] = await db
-      .select({ mczNumber: m.mczNumber, deletedAt: m.deletedAt })
+      .select({ mczNumber: m.mczNumber, deletedAt: m.deletedAt, freightMode: m.freightMode, tradeDirection: m.tradeDirection })
       .from(m)
       .where(and(eq(m.id, id), eq(m.companyId, companyId)))
       .limit(1);
@@ -53,6 +53,17 @@ class MasterJobHistoryRepository {
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), older, without.length ? notInArray(t.field, [...without]) : undefined))
+      .orderBy(desc(t.changedAt), desc(t.id))
+      .limit(limit);
+  }
+
+  /** The company's hand-overs since `since`, the newest first, each with its master job's number: of a deleted one too. */
+  async handOversSince(companyId: string, since: Date, limit: number) {
+    return db
+      .select({ masterJobId: t.masterJobId, mczNumber: masterJobTable.mczNumber, userId: t.userId, newValue: t.newValue, changedAt: t.changedAt })
+      .from(t)
+      .innerJoin(masterJobTable, and(eq(masterJobTable.id, t.masterJobId), eq(masterJobTable.companyId, t.companyId)))
+      .where(and(eq(t.companyId, companyId), eq(t.field, MASTER_JOB_EVENTS.handOver), gte(t.changedAt, since)))
       .orderBy(desc(t.changedAt), desc(t.id))
       .limit(limit);
   }

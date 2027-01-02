@@ -28,6 +28,9 @@ describe("the totals", () => {
     expect(houseTotal([house("5"), house("")], "pieces")).toMatchObject({ total: 5, have: 1, of: 2, unread: false });
     expect(houseTotal([house("5"), house("palety")], "pieces")).toMatchObject({ have: 1, of: 2, unread: true });
   });
+  it("count a 0 as filled in", () => {
+    expect(houseTotal([house("5"), house("0")], "pieces")).toMatchObject({ total: 5, have: 2, of: 2, unread: false });
+  });
   it("add up the figures before they were rounded (fault 89)", () => {
     const third = house("", { volumeM3: "0.33", volumeM3Exact: 0.333 });
     expect(houseTotal([third, third, third], "volumeM3").total).toBe(0.999);

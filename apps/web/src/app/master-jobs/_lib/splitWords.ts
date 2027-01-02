@@ -22,19 +22,22 @@ export function splitStatus(split: Split): { tone: "amber" | "green"; label: str
 /**
  * What of the costs is on no shipment, or carried over them, line by line. `nameOf`: a line's charge, or that it is
  * deleted; `noneCanCarry`: whether every shipment here is out of the line's split (cancelled, unticked or without a
- * weight or volume), so that crediting an invoice puts nothing right.
+ * weight or volume), so that crediting an invoice puts nothing right; `noShipments`: none is linked at all.
  */
 export function unevenSplit(
   split: Partial<Pick<Split, "onNobody" | "over">>,
   nameOf: (lineId: string) => string,
   noneCanCarry: (lineId: string) => boolean = () => false,
+  noShipments = false,
 ): { key: string; what: string; why: string }[] {
   const amount = (a: interfaces.MasterJobLineAmount) => `${money(Number(a.amount))} ${a.currency}`;
   return [
     ...(split.onNobody ?? []).map((a) => ({
       key: `nobody:${a.lineId}`,
       what: `${nameOf(a.lineId)}: ${amount(a)} is on no shipment.`,
-      why: noneCanCarry(a.lineId)
+      why: noShipments
+        ? "No shipment is linked. Link a shipment, and process the split again."
+        : noneCanCarry(a.lineId)
         ? "No shipment here can take it: each is cancelled, Short-shipped, taken out of its split or without a weight or volume. Link or tick one that can, and process the split again."
         : "Every shipment that would carry it is billed and keeps the part it has. Link another shipment, or credit an invoice, and process the split again.",
     })),

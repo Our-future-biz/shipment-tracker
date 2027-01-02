@@ -140,11 +140,11 @@ class HandOverService {
       const job = isUuid(id) ? await shipmentRepository.getByIdForCompany(id, actor.companyID) : null;
       if (!job) return { number, why: JOB_NOT_FOUND };
       number = job.jobNumber ?? "";
-      // Before "already so": a job the preview showed as already so, changed since to somebody else, would
-      // otherwise be handed over on top of a change the manager never saw (mock test S20-123).
-      if (!asShown(job, shown, target)) return { number, why: CHANGED_MEANWHILE };
+      // First: the same hand-over sent again after a lost answer finds its own work, nobody else's.
       const change = handOverChange(job, target);
       if (!change) return { number, why: ALREADY_SO };
+      // A job changed since the preview would otherwise be handed over on top of a change the manager never saw (mock test S20-123).
+      if (!asShown(job, shown, target)) return { number, why: CHANGED_MEANWHILE };
       // Checked again in the write turn: the line names `job`'s people as "from", so it is written
       // only while they are still the ones the write replaces (lib/handOver stillAsDecided).
       const asDecided: StillHolds = (current) => {
@@ -172,9 +172,9 @@ class HandOverService {
       const masterJob = isUuid(id) ? await masterJobRepository.getByIdForCompany(id, actor.companyID) : null;
       if (!masterJob) return { number, why: MASTER_JOB_NOT_FOUND };
       number = masterJob.mczNumber;
-      if (!asShown(masterJob, shown, target)) return { number, why: CHANGED_MEANWHILE };
       const change = handOverChange(masterJob, target);
       if (!change) return { number, why: ALREADY_SO };
+      if (!asShown(masterJob, shown, target)) return { number, why: CHANGED_MEANWHILE };
       const expected = Object.fromEntries((Object.keys(change) as (keyof typeof change)[]).map((field) => [field, masterJob[field]]));
       const line = { field: MASTER_JOB_EVENTS.handOver, oldValue: null, newValue: handOverLine(masterJob, change, reason) };
       await masterJobService.update(id, actor.companyID, change, actor.userID, actor, {

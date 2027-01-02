@@ -41,6 +41,8 @@ interface CardFieldToolsProps<F extends CardField> {
   title: string;
   /** Every field the card has, in its order. */
   fields: F[];
+  /** Chosen ones the card leaves out while they are empty. */
+  folded?: readonly string[];
   /** One field row, as the card draws it; both modals use it, so they show the same rows. */
   renderRow: (field: F) => React.ReactNode;
 }
@@ -51,7 +53,7 @@ interface CardFieldToolsProps<F extends CardField> {
  * with a checkbox in front. Used by the Shipment Details cards and the Master Job's MBL Details
  * cards; the choice is the user's (useCardFields).
  */
-export function CardFieldTools<F extends CardField>({ cardId, icon, title, fields, renderRow }: CardFieldToolsProps<F>) {
+export function CardFieldTools<F extends CardField>({ cardId, icon, title, fields, folded = [], renderRow }: CardFieldToolsProps<F>) {
   const [showAll, setShowAll] = useState(false);
   const [picking, setPicking] = useState(false);
   const [hint, setHint] = useState(false);
@@ -63,6 +65,7 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
 
   const allKeys = fields.map((f) => f.key);
   const shownKeys = visibleKeys(cardId, allKeys);
+  const hidden = shownKeys.filter((key) => folded.includes(key)).length;
 
   return (
     <>
@@ -112,7 +115,7 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
             <span className="text-slate-400" aria-hidden>{icon}</span>
             <span className={MODAL_TITLE}>{title} — choose fields</span>
             <span className={`ml-2 ${HINT} font-normal`}>
-              {shownKeys.length} of {allKeys.length} in card
+              {shownKeys.length - hidden} of {allKeys.length} in card{hidden > 0 && ` · ${hidden} hidden while empty`}
             </span>
           </span>
         }

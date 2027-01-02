@@ -470,7 +470,7 @@ describe("the seam in the warehouse (database)", () => {
     const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000032", tradeDirection: "Export", freightMode: "Sea Freight", bookingNumber: "BKG-78", masterBolNumber: "MEDU1234568", vessel: "MSC ANNA", voyage: "123E", pod: "", shippingLine: "MSC", containers: [{ containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [s1] }] };
     boxes.list = [mj];
     const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000032", "MSCU6119027");
-    expect(await containerService.masterJobBoxes(c, [mj.id, "not-an-id"])).toEqual({ boxes: [{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: null, sentDiffers: false, gateOutAt: null }] });
+    expect(await containerService.masterJobBoxes(c, [mj.id, "not-an-id"])).toEqual({ boxes: [{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: null, sentDiffers: false, nowKg: null, gateOutAt: null }] });
     await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 300, measureCbm: 1 });
     await gateMovementService.stamp(id, c, user, "expDraft");
     await gateMovementService.stamp(id, c, user, "expReceipt");
@@ -478,7 +478,7 @@ describe("the seam in the warehouse (database)", () => {
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await containerService.setStuffed(box.id, c, user, id, true);
     await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
-    expect((await containerService.masterJobBoxes(c, [mj.id])).boxes).toEqual([{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: { kg: 2600, by: expect.any(String), at: expect.any(String) }, sentDiffers: false, gateOutAt: null }]);
+    expect((await containerService.masterJobBoxes(c, [mj.id])).boxes).toEqual([{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: { kg: 2600, by: expect.any(String), at: expect.any(String) }, sentDiffers: false, nowKg: 2600, gateOutAt: null }]);
     // The tare corrected since: the box weighs another figure, and the desk is told.
     await records.updateContainer(box.id, c, { tareKg: 2400 }, user);
     expect((await containerService.masterJobBoxes(c, [mj.id])).boxes[0]).toMatchObject({ vgmSent: { kg: 2600 }, sentDiffers: true });
@@ -487,7 +487,7 @@ describe("the seam in the warehouse (database)", () => {
   });
 
   // Review of fix step 4: every load of the Containers tab read each Master Job ever used, gone-out boxes included.
-  it("reads the Master Job of a gone-out box on its own page only, not for the containers list", async () => {
+  it("shows the Master Job of a gone-out box as it is now, in the containers list as on its own page", async () => {
     const c = randomUUID();
     const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000033", tradeDirection: "Import", freightMode: "Sea Freight", bookingNumber: "", masterBolNumber: "MEDU7654322", vessel: "MSC ANNA", voyage: "123E", pod: "", shippingLine: "MSC", containers: [{ containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [] as string[] }] };
     boxes.list = [mj];
@@ -500,11 +500,9 @@ describe("the seam in the warehouse (database)", () => {
     const read = vi.mocked(shipments._internalMasterJobBoxes);
     read.mockClear();
     const [listed] = await records.listContainers(c);
-    expect(read).not.toHaveBeenCalled();
-    expect(listed!.fromMasterJob).toMatchObject({ id: mj.id, mczNumber: "MCZCONSOL00000033", line: null, now: null });
+    expect(read).toHaveBeenCalledExactlyOnceWith({ ids: [mj.id] });
     const page = await containerService.detail(box.id, c);
-    expect(read).toHaveBeenCalledWith({ ids: [mj.id] });
-    expect(page.fromMasterJob).toMatchObject({ line: { shipmentIds: [], sealNumber: "" }, now: { vessel: "MSC ANNA" } });
+    for (const shown of [listed!, page]) expect(shown.fromMasterJob).toMatchObject({ id: mj.id, mczNumber: "MCZCONSOL00000033", line: { shipmentIds: [], sealNumber: "" }, now: { vessel: "MSC ANNA" } });
   });
 
   it("holds the close and the gate-out for a stuffed house rolled to another sailing, and tells the houses of a manager's gate-out (Test Council S5-05, S5-14)", async () => {

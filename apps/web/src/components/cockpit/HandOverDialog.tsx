@@ -176,8 +176,7 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
           )}
           {result.changed + result.masterJobsChanged > 0 && (
             <div className={HINT}>
-              The hand-over and its reason are in each job&apos;s history
-              {result.changed > 0 ? `; the new Handled By or Holiday Cover is told ${result.masterJobsChanged > 0 ? "of the jobs, not of the master jobs, " : ""}under the bell.` : "."}
+              The hand-over and its reason are in each job&apos;s history; the new Handled By or Holiday Cover is told under the bell.
             </div>
           )}
         </div>

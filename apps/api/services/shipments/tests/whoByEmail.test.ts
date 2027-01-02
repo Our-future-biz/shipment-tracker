@@ -14,7 +14,7 @@ vi.mock("../repositories/shipmentComment.repository", () => ({
 }));
 vi.mock("../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../repositories/shipmentAlertRead.repository", () => ({ shipmentAlertReadRepository: {} }));
-vi.mock("../repositories/coverBell.repository", () => ({ coverBellRepository: { assignments: vi.fn(), openNotes: vi.fn() } }));
+vi.mock("../repositories/coverBell.repository", () => ({ coverBellRepository: { assignments: vi.fn(), openNotes: vi.fn(), masterJobAssignments: vi.fn(async () => []) } }));
 vi.mock("../repositories/masterJobDocument.repository", () => ({ masterJobDocumentRepository: { listByMasterJobId: vi.fn() } }));
 vi.mock("../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: {} }));
@@ -178,7 +178,7 @@ describe("the bell", () => {
       { shipmentId: "s1", text: "Call the carrier" },
       { shipmentId: "s2", text: "Send the invoice" },
     ]);
-    const notices = await coverBellService.forMe("c1", "u-jan", AT.getTime());
+    const { notices } = await coverBellService.forMe("c1", "u-jan", AT.getTime());
     expect(notices.map((n) => [n.shipmentId, n.by])).toEqual([
       ["s1", "Eva Malá"],
       ["s2", ""],

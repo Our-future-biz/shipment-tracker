@@ -40,4 +40,12 @@ describe("what a master job's cost line has now, in words (fault 5)", () => {
     expect(changedNow(now, { vendor: "Maersk", description: "THC", estAmount: "250.00", realAmount: "100.00" })).toBe('Description none, Vendor "MSC", Est. Amount 300.00 EUR × 2, Real Cost none');
     expect(changedNow(now, { splitMethod: "wm", inSplit: true, excludedShipmentIds: [] })).toBe("Split Per shipment, In split not ticked, other shipments ticked in its split");
   });
+
+  it("says what became of the supplier when only its link changed", () => {
+    const line = (supplierCustomerId: string | null) => ({ vendor: "MSC", supplierCustomerId });
+    expect(changedNow(line("c1"), line(null))).toBe('Vendor "MSC", linked to the Customer Database');
+    expect(changedNow(line("c2"), line("c1"))).toBe('Vendor "MSC", linked to another supplier of the Customer Database');
+    expect(changedNow(line(null), line("c1"))).toBe('Vendor "MSC", no longer linked to the Customer Database');
+    expect(changedNow(line("c2"), { ...line("c1"), vendor: "Maersk" })).toBe('Vendor "MSC"');
+  });
 });

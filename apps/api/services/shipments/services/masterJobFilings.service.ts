@@ -4,7 +4,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { Tx } from "../db/db";
 import type { MasterJobFilings } from "../interfaces/interfaces";
 import { opsDay } from "../lib/managersCockpit";
-import { FILING_NAMES, isFilingKey, masterJobFilings, taskOfFiling } from "../lib/masterJobFilings";
+import { FILING_NAMES, isFilingKey, masterJobFilings, notFiledRefusal, taskOfFiling } from "../lib/masterJobFilings";
 import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { czDay } from "../lib/trackingEvents";
 import { userNameOf } from "../lib/userName";
@@ -38,20 +38,20 @@ const dayAt = async (companyId: string, now: Date) => opsDay(now, (await company
 class MasterJobFilingsService {
   async get(id: string, actor: Actor, now = new Date()): Promise<MasterJobFilings> {
     const masterJob = await this.require(id, actor.companyID);
-    const [all, houses, sent, day, refusal] = await Promise.all([
+    const [all, houses, sent, day] = await Promise.all([
       shipmentRepository.findByMasterJobId(masterJob.id, actor.companyID),
       countedHouses(masterJob.id, actor.companyID),
       masterJobFilingRepository.list(actor.companyID, [masterJob.id]),
       dayAt(actor.companyID, now),
-      masterJobEditRefusal(masterJob.id, actor.companyID, actor),
     ]);
+    const refusal = await masterJobEditRefusal(masterJob.id, actor.companyID, actor, houses);
     const numbers = new Map(all.map((h) => [h.id, h.jobNumber]));
     const filings = masterJobFilings(asItGoes(masterJob, houses), houses, sent, day, (houseId) => numbers.get(houseId) ?? "");
     const { boxes } = filings.some((f) => f.filing === "vgmClosing") ? await warehouseVgmOf(masterJob.id) : { boxes: [] };
     return { filings, refusal, warehouseVgm: boxes.length > 0 ? { sent: boxes.filter((b) => b.vgmSent && !b.sentDiffers).length, of: boxes.length } : null };
   }
 
-  /** Marks a filing as sent for the shipments in the box now. One that stands already stays as it was marked. */
+  /** Marks a filing as sent for the shipments in the box now. One that stands already stays as it was marked: a colleague's is said. */
   async markSent(id: string, actor: Actor, filing: string, now = new Date()): Promise<void> {
     if (!isFilingKey(filing)) throw APIError.invalidArgument(`"${filing}" is no filing of a master job`);
     const name = FILING_NAMES[filing];
@@ -60,9 +60,15 @@ class MasterJobFilingsService {
     await this.write(id, actor, async (tx, masterJob, houses) => {
       const { companyId } = masterJob;
       const before = (await masterJobFilingRepository.list(companyId, [masterJob.id], tx)).filter((f) => f.filing === filing);
-      const row = masterJobFilings(asItGoes(masterJob, houses), houses, before, day).find((f) => f.filing === filing);
-      if (!row) throw APIError.failedPrecondition(`${masterJob.mczNumber} has no ${name} to send: give it the deadline first`);
-      if (row.state === "sent") return;
+      const asItIs = asItGoes(masterJob, houses);
+      const row = masterJobFilings(asItIs, houses, before, day).find((f) => f.filing === filing);
+      if (!row) throw APIError.failedPrecondition(notFiledRefusal(masterJob.mczNumber, filing, asItIs) ?? `${masterJob.mczNumber} has no ${name} to send: give it the deadline first`);
+      if (row.state === "sent") {
+        const mark = before[0];
+        // Their own, sent again: the answer to the first one was lost.
+        if (!mark || mark.sentById === actor.userID) return;
+        throw APIError.failedPrecondition(`${mark.sentByName || "Somebody"} marked the ${name} of ${masterJob.mczNumber} as sent already, on ${czDay(businessDay(mark.createdAt))}. Nothing was changed.`);
+      }
       const tasks = houses.flatMap((h) => {
         const taskKey = taskOfFiling(filing, h);
         return taskKey ? [{ house: h, taskKey }] : [];
@@ -111,10 +117,10 @@ class MasterJobFilingsService {
     });
   }
 
-  /** Runs `work` on the master job and the shipments in its box, held as they are. Whoever may change all of its shipments may mark them (D21). */
+  /** Runs `work` on the master job and the shipments in its box, held as they are. Whoever may change all of them may mark it (D21); a cancelled or Short-shipped one is not asked about. */
   private async write(id: string, actor: Actor, work: (tx: Tx, masterJob: MasterJobRecord, houses: ShipmentRecord[]) => Promise<void>): Promise<void> {
     const { id: masterJobId, companyId, mczNumber } = await this.require(id, actor.companyID);
-    const refusal = await masterJobEditRefusal(masterJobId, companyId, actor);
+    const refusal = await masterJobEditRefusal(masterJobId, companyId, actor, await countedHouses(masterJobId, companyId));
     if (refusal) throw APIError.permissionDenied(refusal);
     const held = new Set((await shipmentRepository.findByMasterJobId(masterJobId, companyId)).map((h) => h.id));
     await masterJobRepository.turn(masterJobId, companyId, [...held], async (tx, now) => {

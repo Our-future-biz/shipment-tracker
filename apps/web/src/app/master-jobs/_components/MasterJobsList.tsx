@@ -26,6 +26,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { PillTabs } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, EMPTY, HINT, LINK, REF } from "@/styles/ui";
+import { RELEASE_ROWS } from "../_lib/fieldLabels";
+import { LIST_STORAGE_KEY, placeNewColumnsHere } from "../_lib/newColumns";
 import { boxText, dayRange, goTo, openParams } from "../_lib/listAddress";
 import { DUE_TONES, compareNextDeadlines, nextDeadlineWords } from "../_lib/filings";
 import { isOfManagers, managersFilterWords, type ManagersFilter } from "../_lib/managersFilter";
@@ -40,6 +42,8 @@ const orDash = (v: string | null | undefined) => (v ? v : <span className={EMPTY
 // The load types as the title row's pills (the same ?load= filter the list always had).
 const LOAD_PILLS = [{ key: "", label: "All load types" }, ...LOAD_TYPE_FILTER_OPTIONS.map((v) => ({ key: v, label: v }))];
 
+type OpenMark = (id: string, mark: MasterJobItem["marks"][number]) => void;
+
 interface MasterJobsListProps {
   masterJobs: MasterJobItem[];
   isLoading: boolean;
@@ -51,6 +55,8 @@ interface MasterJobsListProps {
   isFetching: boolean;
   onReload: () => void;
   onCreate: () => void;
+  /** A mark was clicked: the master job opens where the mark is put right. */
+  onOpenMark: OpenMark;
   /** Holds the list's page, sorting and ticks while a master job is open. */
   gridView: KeptGridView;
 }
@@ -111,7 +117,7 @@ function textColumn(key: string, get: (m: MasterJobItem) => string, o: ColumnOpt
 function dateColumn(
   key: string,
   get: (m: MasterJobItem) => string | null,
-  o: { hidden?: boolean; time?: (m: MasterJobItem) => string } = {},
+  o: { hidden?: boolean; title?: string; time?: (m: MasterJobItem) => string } = {},
 ): AppGridColumn<MasterJobItem> {
   const moment = (m: MasterJobItem) => joinDateTime(get(m), o.time?.(m));
   const shown = (m: MasterJobItem) => {
@@ -120,7 +126,7 @@ function dateColumn(
   };
   return {
     key,
-    ...asShipments(key),
+    ...asShipments(key, o.title),
     ...(o.hidden ? { defaultVisible: false } : {}),
     text: shown,
     // By the day and the time shown with it: 08:30 before 12:00 of the same day.
@@ -191,7 +197,7 @@ function MasterJobLink({ masterJob }: { masterJob: MasterJobItem }) {
  * title and width from the Shipments grid's own column (lib/columnConfig), so both lists name it
  * the same way. `lines`: the shipping lines the master jobs have. `costs`: how far each one's costs are, once read.
  */
-export function masterJobColumns(lines: string[], names: PeopleNames, costs?: ReadonlyMap<string, MasterJobCostState>): AppGridColumn<MasterJobItem>[] {
+export function masterJobColumns(lines: string[], names: PeopleNames, onOpenMark: OpenMark, costs?: ReadonlyMap<string, MasterJobCostState>): AppGridColumn<MasterJobItem>[] {
   return [
     {
       key: "mczNumber",
@@ -240,7 +246,7 @@ export function masterJobColumns(lines: string[], names: PeopleNames, costs?: Re
       text: (m) => m.marks.map((k) => k.text).join("; "),
       sorter: compareMarks,
       render: (_, m) =>
-        m.marks.length > 0 ? <MasterJobMarks marks={m.marks} most={1} onOpen={(mark) => goTo(openParams(window.location.search, m.id, mark.tab))} /> : orDash(""),
+        m.marks.length > 0 ? <MasterJobMarks marks={m.marks} most={1} onOpen={(mark) => onOpenMark(m.id, mark)} /> : orDash(""),
     },
     {
       key: "nextDeadline",
@@ -305,9 +311,8 @@ export function masterJobColumns(lines: string[], names: PeopleNames, costs?: Re
     textColumn("hub", (m) => m.hub, { hidden: true }),
     textColumn("masterBolType", (m) => m.masterBolType, { hidden: true }),
     textColumn("equipment", (m) => m.equipment, { hidden: true, title: "Equipment" }),
-    dateColumn("originalsReceivedDate", (m) => m.originalsReceivedDate, { hidden: true }),
-    dateColumn("telexReleaseReceivedDate", (m) => m.telexReleaseReceivedDate, { hidden: true }),
-    dateColumn("deliveryOrderDate", (m) => m.deliveryOrderDate, { hidden: true }),
+    // The carrier's release, by the names MBL Details gives it: the shipments have their own.
+    ...RELEASE_ROWS.map(({ key, label }) => dateColumn(key, (m) => m[key], { hidden: true, title: label })),
     dateColumn("closingDate", (m) => m.closingDate, { hidden: true, time: (m) => m.closingTime }),
     dateColumn("vgmClosing", (m) => m.vgmClosing, { hidden: true, time: (m) => m.vgmClosingTime }),
     dateColumn("siClosing", (m) => m.siClosing, { hidden: true, time: (m) => m.siClosingTime }),
@@ -337,7 +342,7 @@ export function masterJobColumns(lines: string[], names: PeopleNames, costs?: Re
   ];
 }
 
-export function MasterJobsList({ masterJobs, isLoading, isError, loadError, staleSince, isFetching, onReload, onCreate, gridView }: MasterJobsListProps) {
+export function MasterJobsList({ masterJobs, isLoading, isError, loadError, staleSince, isFetching, onReload, onCreate, onOpenMark, gridView }: MasterJobsListProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const get = (key: FilterKey) => searchParams.get(key) ?? "";
@@ -403,7 +408,9 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
   const costIds = useMemo(() => masterJobs.filter((m) => showsState(state, m.state)).map((m) => m.id), [masterJobs, state]);
   const { data: costs, error: costsError } = useMasterJobCostStates(costIds);
   // The same columns from one render to the next: the grid keeps each row's text for the search by them.
-  const columns = useMemo(() => masterJobColumns(lines, names, costs), [lines, names, costs]);
+  const columns = useMemo(() => masterJobColumns(lines, names, onOpenMark, costs), [lines, names, onOpenMark, costs]);
+  // Once, in the first render: before the grid's own effect reads the layout.
+  useState(() => placeNewColumnsHere(columns));
 
   const filtered = !!(urlQuery.trim() || state || load || etd || eta || water || mine || look || mode || direction || handledBy);
   /** Taken from the address as it is now, as every filter is. */
@@ -511,7 +518,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
       loadFailed={isError}
       onRowClick={(m) => goTo(openParams(window.location.search, m.id))}
       keptView={gridView}
-      storageKey="master-jobs"
+      storageKey={LIST_STORAGE_KEY}
       exportFilePrefix="master-jobs"
       emptyText={emptyText}
       noMatchText={emptyText}

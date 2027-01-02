@@ -13,6 +13,13 @@ describe("a booking added to an existing master job", () => {
   });
 });
 
+describe("an invoice for a master job with no shipments yet", () => {
+  it("is read and posted onto the master job; a credit note has nothing there to be deducted from", () => {
+    expect(page).toContain("!!invoiceMcz && (invoiceTicked.size > 0 || (masterEmpty && !creditNote))");
+    expect(page).toContain("(masterTicked.size > 0 || masterEmpty)");
+  });
+});
+
 describe("a new master job's number", () => {
   it("is never guessed: the server gives it", () => {
     expect(page).not.toMatch(/nextMczNumber|will be assigned/);

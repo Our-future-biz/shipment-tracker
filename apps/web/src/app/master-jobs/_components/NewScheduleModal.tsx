@@ -19,13 +19,16 @@ const REASON_MAX = 500;
 
 interface NewScheduleModalProps {
   masterJob: MasterJobItem;
+  /** Why the ship, the voyage's dates and the closings are closed to this user, and "Rolled"; "" when they are not. The warehouse's date is open to all. */
+  lock: string;
+  rolledLock: string;
   onClose: () => void;
   /** Saved: on to the customers to tell. */
   onSaved: () => void;
 }
 
 /** The carrier's new schedule in one save: the ship, the dates, the closings and why; "Rolled" on every shipment. */
-export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleModalProps) {
+export function NewScheduleModal({ masterJob, lock, rolledLock, onClose, onSaved }: NewScheduleModalProps) {
   const message = useMessages();
   const names = masterJobNamesOf(masterJob);
   const label = (key: ScheduleKey) => masterJobFieldLabel(key, names);
@@ -44,7 +47,7 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
   const [reason, setReason] = useState("");
   const [pickedRolled, setRolled] = useState<boolean | null>(null);
   const left = !!masterJob.actualDeparture;
-  const rolled = !left && (pickedRolled ?? looksRolled(shown, changes));
+  const rolled = !left && !rolledLock && (pickedRolled ?? looksRolled(shown, changes));
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   // Saved here, and the others that were not: said before the window goes.
@@ -102,8 +105,9 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
     }
   };
 
+  const closed = (key: ScheduleKey) => !!lock && key !== "etaWarehouse";
   const day = (key: ScheduleKey) => (
-    <DatePicker id={`schedule-${key}`} className="min-w-0 flex-1" format="DD.MM.YYYY" value={form[key] ? dayjs(form[key]) : null} onChange={(v: Dayjs | null) => set({ [key]: v?.format("YYYY-MM-DD") ?? "", ...(v ? {} : timeCleared(key)) })} />
+    <DatePicker id={`schedule-${key}`} disabled={closed(key)} className="min-w-0 flex-1" format="DD.MM.YYYY" value={form[key] ? dayjs(form[key]) : null} onChange={(v: Dayjs | null) => set({ [key]: v?.format("YYYY-MM-DD") ?? "", ...(v ? {} : timeCleared(key)) })} />
   );
 
   return (
@@ -144,11 +148,12 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
       ) : (
         <div className="space-y-4">
           {error && <Alert type="error" showIcon message={error} description={refused ? "What the master job has now is filled in below, with your changes over it. Look it over and save again." : undefined} />}
+          {lock && <Alert type="info" showIcon message={`Only ${label("etaWarehouse")} is open to you here`} description={lock} />}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
             {(["vessel", "voyage"] as const).filter((key) => showsRow(key, names.freightMode ?? "", shown)).map((key) => (
               <div key={key}>
                 <label htmlFor={`schedule-${key}`} className={LABEL_TEXT}>{label(key)}</label>
-                <Input id={`schedule-${key}`} className="mt-1" maxLength={100} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
+                <Input id={`schedule-${key}`} disabled={closed(key)} className="mt-1" maxLength={100} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
               </div>
             ))}
             {PLANNED_ROWS.map((key) => (
@@ -162,16 +167,16 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
                 <label htmlFor={`schedule-${r.day}`} className={LABEL_TEXT}>{label(r.day)}</label>
                 <div className="mt-1 flex gap-2">
                   {day(r.day)}
-                  <TimePicker aria-label={`${label(r.day)}, time`} className="w-[100px]" format="HH:mm" needConfirm={false} value={form[r.time] ? dayjs(`2000-01-01T${form[r.time]}`) : null} onChange={(v: Dayjs | null) => set({ [r.time]: v?.format("HH:mm") ?? "" })} />
+                  <TimePicker aria-label={`${label(r.day)}, time`} disabled={closed(r.time)} className="w-[100px]" format="HH:mm" needConfirm={false} value={form[r.time] ? dayjs(`2000-01-01T${form[r.time]}`) : null} onChange={(v: Dayjs | null) => set({ [r.time]: v?.format("HH:mm") ?? "" })} />
                 </div>
               </div>
             ))}
           </div>
           <div>
-            <Checkbox checked={rolled} disabled={left} onChange={(e) => setRolled(e.target.checked)}>
+            <Checkbox checked={rolled} disabled={left || !!rolledLock} onChange={(e) => setRolled(e.target.checked)}>
               Rolled: the cargo goes with a later sailing
             </Checkbox>
-            <p className={`${HINT} m-0 ml-6`}>{left ? "It has an ATD already." : "Kept as Rolled on every shipment, with the reason."}</p>
+            <p className={`${HINT} m-0 ml-6`}>{left ? "It has an ATD already." : rolledLock || "Kept as Rolled on every shipment, with the reason."}</p>
           </div>
           <div>
             <label htmlFor="schedule-reason" className={LABEL_TEXT}>Reason{rolled ? "" : " (optional)"}</label>

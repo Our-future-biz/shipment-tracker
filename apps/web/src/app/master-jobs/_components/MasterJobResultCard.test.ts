@@ -12,7 +12,7 @@ vi.mock("@/lib/auth/AuthContext", () => ({ useAuth: () => ({ user: { role: role.
 import { MasterJobResultCard } from "./MasterJobResultCard";
 
 const house = (over: Partial<interfaces.MasterJobResultHouse> = {}): interfaces.MasterJobResultHouse => ({
-  shipmentId: "s1", jobNumber: "CZLCL00000001", cancelled: false, billed: false, sellingCzk: 10000, ownCostsCzk: 1000, shareCzk: 5000, profitCzk: 4000, missingCurrencies: [], ...over,
+  shipmentId: "s1", jobNumber: "CZLCL00000001", cancelled: false, leftBehind: false, billed: false, sellingCzk: 10000, ownCostsCzk: 1000, shareCzk: 5000, profitCzk: 4000, missingCurrencies: [], ...over,
 });
 function card(data: interfaces.MasterJobResult, vsEstimate: interfaces.MasterJobVsEstimateItem | null = null) {
   const client = new QueryClient();

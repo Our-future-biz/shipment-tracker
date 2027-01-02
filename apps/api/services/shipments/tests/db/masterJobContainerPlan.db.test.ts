@@ -36,6 +36,7 @@ import type { PlannedContainerInput } from "../../interfaces/interfaces";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { masterJobHistoryRepository } from "../../repositories/masterJobHistory.repository";
 import { containerTable } from "../../schemas/container.schema";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { masterJobService } from "../../services/masterJob.service";
 import { masterJobCarrierPapersService } from "../../services/masterJobCarrierPapers.service";
@@ -137,7 +138,7 @@ describe("a master job's container plan", () => {
     await masterJobService.setContainers(mj.id, companyId, [{ ...now[0]!, containerNumber: OTHER }], EVA, editor, now, [{ from: BOX, to: OTHER }]);
     expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER }], missing: [] });
     // Its cost lines follow it: Invoicing is told once.
-    expect(renameCosts.mock.calls.filter(([r]) => (r as { masterJobId: string }).masterJobId === mj.id).map(([r]) => r)).toEqual([{ companyId, masterJobId: mj.id, changeId: expect.any(String), correctedAt: expect.any(String), renames: [{ from: BOX, to: OTHER }] }]);
+    expect(renameCosts.mock.calls.filter(([r]) => (r as { masterJobId: string }).masterJobId === mj.id).map(([r]) => r)).toEqual([{ masterJobId: mj.id, changeId: expect.any(String), correctedAt: expect.any(String), renames: [{ from: BOX, to: OTHER }] }]);
     await masterJobService.setContainers(mj.id, companyId, [], EVA, editor, (await masterJobService.get(mj.id, companyId)).containers);
     expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER }], missing: [OTHER] });
     await service.giveNumber(mj.id, me, row!.id, BOX, "");
@@ -173,7 +174,7 @@ describe("a master job's container plan", () => {
     expect([(await service.get(mj.id, me)).rows[0]!.containerNumber, told()]).toEqual([BOX, []]);
     await correct(a.id);
     expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER, tareKg: 3900 }], missing: [] });
-    expect(told()).toMatchObject([{ companyId, renames: [{ from: BOX, to: OTHER }] }]);
+    expect(told()).toMatchObject([{ renames: [{ from: BOX, to: OTHER }] }]);
   });
 
   it("forgets a shipment that left, and is refused to one who may not change the shipments and to another company", async () => {
@@ -193,5 +194,18 @@ describe("a master job's container plan", () => {
     const stranger = { ...me, companyID: randomUUID() };
     for (const call of [() => service.get(mj.id, stranger), () => service.save(mj.id, stranger, [], []), () => service.giveNumber(mj.id, stranger, rows[0]!.id, BOX, "")]) await expect(call()).rejects.toThrow("Master job not found");
     await expect(service.save(mj.id, me, [{ ...planned(), id: randomUUID() }], rows)).rejects.toThrow("changed meanwhile");
+  });
+});
+
+describe("a container taken off one of its two shipments", () => {
+  it("holds up Full Load until that is confirmed, naming the shipment, and then goes on", async () => {
+    const { companyId, mj, a, b } = await setUp("Full Load", {});
+    await db.update(masterJobTable).set({ loadType: "" }).where(eq(masterJobTable.id, mj.id));
+    await masterJobService.setContainers(mj.id, companyId, [{ containerNumber: BOX, sealNumber: "", type: "40' HC", shipmentIds: [a.id, b.id] }], EVA);
+    await shipmentService.update(b.id, companyId, { containers: [] }, EVA, "manager");
+    const full = (options: object) => masterJobService.update(mj.id, companyId, { loadType: "Full Load" }, EVA, editor, options);
+    await expect(full({})).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(`${BOX} is not on CZFCL00000002 any more`), details: { missingOnShipments: [{ containerNumber: BOX, jobNumber: "CZFCL00000002" }] } });
+    expect((await masterJobService.get(mj.id, companyId)).masterJob.loadType).toBe("");
+    expect((await full({ confirmMissingContainers: true })).loadType).toBe("Full Load");
   });
 });

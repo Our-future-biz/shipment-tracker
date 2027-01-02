@@ -50,7 +50,7 @@ import {
   type MasterContainer,
 } from "../lib/masterJobSync";
 import type { MasterJobRecord, NewMasterJobRecord } from "../schemas/masterJob.schema";
-import { BL_DATES, BL_DATE_FIELDS, blDateRefusal, isDetailsManager, isOpenToPerson, touchesDetails } from "../lib/shipmentEditRule";
+import { BL_DATE_FIELDS, CARRIER_BL_DATES, blDateRefusal, isDetailsManager, isOpenToPerson, touchesDetails } from "../lib/shipmentEditRule";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import type { MasterJobContainerRecord } from "../schemas/masterJobContainer.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
@@ -122,7 +122,7 @@ const DATE_FIELDS: Record<string, string> = {
   siClosing: "SI Closing",
   amsDeadline: "AMS Deadline",
   isfDeadline: "ISF Deadline",
-  ...BL_DATES,
+  ...CARRIER_BL_DATES,
 };
 
 /**
@@ -357,6 +357,8 @@ export interface MasterJobSaveOptions {
   fromReading?: boolean;
   /** The user was told that another master job has this Master B/L (the refusal's details) and wants it on this one too. */
   confirmDuplicateMasterBol?: boolean;
+  /** The user was told which containers are not on a shipment they are assigned to (the refusal's details) and makes it a Full Load all the same. */
+  confirmMissingContainers?: boolean;
   /**
    * Written in the same transaction, the master job and its shipments held, only when the save changes something: the
    * same save sent again adds nothing more. In `tx` alone: it runs again after a deadlock.
@@ -699,7 +701,7 @@ class MasterJobService {
     if (future) throw APIError.invalidArgument(future);
     // The carrier's release says what has happened, as a shipment's own does.
     for (const key of BL_DATE_FIELDS) {
-      const early = typeof clean[key] === "string" ? blDateRefusal(BL_DATES[key], clean[key], (existing as Partial<MasterJobRecord>)[key], today) : null;
+      const early = typeof clean[key] === "string" ? blDateRefusal(CARRIER_BL_DATES[key], clean[key], (existing as Partial<MasterJobRecord>)[key], today) : null;
       if (early) throw APIError.invalidArgument(early);
     }
     clearStaleTimes(clean, existing);
@@ -776,10 +778,16 @@ class MasterJobService {
           `${existing.mczNumber} can't become ${kind} yet: ${loose.join(", ")} ${one ? "has" : "have"} no shipment. Assign ${one ? "it" : "each"} to one or remove ${one ? "it" : "them"} first`,
         ).withDetails({ unassignedContainers: loose });
       }
-      const gone = await this.goneFromShipments(list, houses, companyId);
+      const { gone, missing } = await this.goneFromShipments(list, houses, companyId);
       if (gone.length > 0) {
         const [is, it] = gone.length === 1 ? ["is", "it"] : ["are", "them"];
         throw APIError.failedPrecondition(`${existing.mczNumber} can't become ${kind} yet: ${gone.join(", ")} ${is} not on the shipment any more. Add ${it} there again or remove ${it} from Container Details first`);
+      }
+      // Still on another of its shipments: it goes on, once the person knows which shipment is left without it.
+      if (editor && missing.length > 0 && !options.confirmMissingContainers) {
+        throw APIError.failedPrecondition(
+          `Nothing was saved: ${missing.map((m) => `${m.containerNumber} is not on ${m.jobNumber} any more`).join(", ")}. As ${kind} the containers are those of the shipments: set the Load Type on MBL Details to confirm it, or add ${missing.length === 1 ? "it" : "them"} there first`,
+        ).withDetails({ missingOnShipments: missing });
       }
     }
     // One left behind keeps its own vessel and days (lib/masterJobSync withoutBoxFacts).
@@ -982,8 +990,8 @@ class MasterJobService {
     return formerContainerNumbers(history.map((h) => h.oldValue));
   }
 
-  /** The numbers of the containers none of the shipments they are assigned to has any more: taken off there. */
-  private async goneFromShipments(list: readonly MasterContainer[], houses: readonly ShipmentRecord[], companyId: string): Promise<string[]> {
+  /** The containers taken off on a shipment they are assigned to: `gone` is on none of them any more, `missing` is still on another. */
+  private async goneFromShipments(list: readonly MasterContainer[], houses: readonly ShipmentRecord[], companyId: string): Promise<{ gone: string[]; missing: { containerNumber: string; jobNumber: string }[] }> {
     const rows = await containerRepository.listByShipmentIds(houses.map((h) => h.id), companyId);
     const differences = await Promise.all(
       houses.map(async (h) => {
@@ -992,7 +1000,8 @@ class MasterJobService {
       }),
     );
     const removed = differences.flat().filter((d) => d.removed);
-    return list.filter((c) => c.shipmentIds.every((s) => removed.some((d) => d.shipmentId === s && d.containerNumber === c.containerNumber))).map((c) => c.containerNumber);
+    const gone = list.filter((c) => c.shipmentIds.every((s) => removed.some((d) => d.shipmentId === s && d.containerNumber === c.containerNumber))).map((c) => c.containerNumber);
+    return { gone, missing: removed.filter((d) => !gone.includes(d.containerNumber)).map(({ containerNumber, jobNumber }) => ({ containerNumber, jobNumber })) };
   }
 
   /** One try of saveContainers; null when something changed while it was worked out, and nothing is written. */
@@ -1561,13 +1570,14 @@ class MasterJobService {
 
   /**
    * Refuses, naming those in the way, a person who may not change the details of every house of the master job: for what
-   * stands for all of them (D21), also where the save itself writes nothing on one of them.
+   * stands for all of them (D21), also where the save itself writes nothing on one of them. `inBox`: only those in its box
+   * decide, for what is said of the box alone.
    */
-  async assertMayChangeEveryHouse(id: string, companyId: string, editor: MasterJobEditor): Promise<void> {
+  async assertMayChangeEveryHouse(id: string, companyId: string, editor: MasterJobEditor, inBox?: readonly ShipmentRecord[]): Promise<void> {
     if (isDetailsManager(editor.role)) return;
-    const refused = await this.housesNotTheirs(await shipmentRepository.findByMasterJobId(id, companyId), editor);
+    const refused = await this.housesNotTheirs(inBox ?? (await shipmentRepository.findByMasterJobId(id, companyId)), editor);
     if (refused.length > 0) {
-      throw APIError.permissionDenied(`${onlyTheirs(refused)}, and this is for a person who can change every shipment of the master job`);
+      throw APIError.permissionDenied(`${onlyTheirs(refused)}, and this is for a person who can change every shipment ${inBox ? "in its box" : "of the master job"}`);
     }
   }
 

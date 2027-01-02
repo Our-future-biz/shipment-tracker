@@ -12086,6 +12086,7 @@ export namespace controllers {
 
     export interface CoverNotesForMeResponse {
         notices: interfaces.CoverNotesNotice[]
+        masterJobs: interfaces.CoverMasterJobNotice[]
     }
 
     export interface CoverNotesMarkAllReadRequest {
@@ -12093,6 +12094,11 @@ export namespace controllers {
          * The shipments of the line, at most as many as the bell lists.
          */
         shipmentIds: string[]
+
+        /**
+         * The master jobs of the line.
+         */
+        masterJobIds?: string[]
     }
 
     export interface AddMasterJobEstimatesRequest {
@@ -14839,6 +14845,12 @@ export namespace controllers {
          * save is refused, nothing saved: code failed_precondition, details { duplicateMasterBol: { id, mczNumber } }. Not stored.
          */
         confirmDuplicateMasterBol?: boolean
+
+        /**
+         * The user was told which containers are not on a shipment they are assigned to, and makes it a Full Load all the same.
+         * Without it such a save is refused, nothing saved: code failed_precondition, details { missingOnShipments }. Not stored.
+         */
+        confirmMissingContainers?: boolean
     }
 
     export interface MasterJobUpdateResponse {
@@ -21546,6 +21558,10 @@ export namespace interfaces {
          */
         sentDiffers: boolean
         /**
+         * What the box weighs by the warehouse's records now; null while it is not known.
+         */
+        nowKg: number | null
+        /**
          * ISO; null while the box has not gone out.
          */
         gateOutAt: string | null
@@ -25446,6 +25462,21 @@ export namespace interfaces {
     }
 
     /**
+     * A master job somebody else made the user the Handled By or Holiday Cover of (lib/coverBell).
+     */
+    export interface CoverMasterJobNotice {
+        masterJobId: string
+        mczNumber: string
+        role: "Handled By" | "Holiday Cover"
+        /**
+         * As on a shipment's notice.
+         */
+        by: string
+
+        at: string
+    }
+
+    /**
      * A shipment somebody else made the user the Handled By or Holiday Cover of, with the to-dos still
      * open on it, if any (the bell's "Shipments you now cover", lib/coverBell).
      */
@@ -27872,7 +27903,7 @@ export namespace interfaces {
         covers: number
 
         /**
-         * Master jobs with this e-mail in Handled By, but for those whose shipments are all invoiced or cancelled.
+         * Master jobs with this e-mail in Handled By, but for those whose shipments are all invoiced, cancelled ones aside.
          */
         masterHandledBy?: number
 
@@ -30134,7 +30165,16 @@ export namespace interfaces {
      * A row of the audit line's drill-down: one thing that happened on a job.
      */
     export interface ManagersAuditRow {
+        /**
+         * "" for a row about a master job.
+         */
         shipmentId: string
+
+        /**
+         * The master job handed over; its number is in jobNumber.
+         */
+        masterJobId?: string
+
         /**
          * The job as it is called now; a deleted job keeps its number here.
          */
@@ -30767,6 +30807,12 @@ export namespace interfaces {
         deleted: boolean
 
         /**
+         * Its own, for the names of its fields: a deleted one is read nowhere else.
+         */
+        freightMode: string
+        tradeDirection: string
+
+        /**
          * Whether the cost lines are among the entries: managers only.
          */
         costsShown: boolean
@@ -30862,6 +30908,11 @@ export namespace interfaces {
          * Cancelled Shipment: only what is on an invoice now and its real costs count
          */
         cancelled: boolean
+
+        /**
+         * Short-shipped: it carries no share but one it was billed with
+         */
+        leftBehind: boolean
 
         billed: boolean
         sellingCzk: number | null
@@ -30978,13 +31029,14 @@ export namespace interfaces {
         }[]
 
         /**
-         * The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since.
+         * The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since, `nowKg` if it is known.
          */
         vgm: {
             kg: number
             by: string
             at: string
             differs: boolean
+            nowKg: number | null
         } | null
 
         /**
@@ -31422,7 +31474,7 @@ export namespace interfaces {
      * Something on a master job that needs a look (D10), in words, with the tab that shows it.
      */
     export interface MasterJobMark {
-        key: "etd_passed" | "eta_passed" | "no_master_bol" | "no_container" | "papers" | "original" | "nobody"
+        key: "etd_passed" | "eta_passed" | "no_master_bol" | "no_container" | "papers" | "original" | "only_cancelled" | "nobody"
         tone: "red" | "amber"
         text: string
         tab: "mbl" | "containers" | "shipments"
@@ -31433,7 +31485,7 @@ export namespace interfaces {
      */
     export interface MasterJobState {
         /**
-         * Everything but "done" is active: done once every shipment is invoiced or cancelled.
+         * Everything but "done" is active: done once every shipment that is not cancelled is invoiced.
          */
         stage: "booked" | "sailed" | "arrived" | "in_warehouse" | "delivered" | "done"
 
@@ -31511,6 +31563,11 @@ export namespace interfaces {
          * What was written on the master job itself before it belonged to that sailing; "" for nothing.
          */
         ownNote: string
+
+        /**
+         * Why it can't be written now (the sailing's service is closed); "" when it can.
+         */
+        locked: string
     }
 
     /**
@@ -39929,6 +39986,11 @@ export namespace interfaces {
          * The shipment's number; the master job's for a line about several.
          */
         jobNumber: string
+
+        /**
+         * The numbers of its shipments, for a line about several: it is found by any of them.
+         */
+        jobNumbers?: string[]
 
         title: string
         text: string

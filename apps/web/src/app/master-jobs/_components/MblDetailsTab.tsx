@@ -12,6 +12,7 @@ import { api, apiErrorMessage } from "@/lib/api";
 import { changedMeanwhile } from "@/lib/changedMeanwhile";
 import { answerLost } from "@/lib/masterJobLink";
 import { duplicateMasterBol } from "@/lib/duplicateMasterBol";
+import { missingContainers, type MissingContainer } from "@/lib/missingContainers";
 import { swallowSecondClick } from "@/lib/swallowSecondClick";
 import { isPlainClick, replaceQuery } from "@/lib/urlParams";
 import {
@@ -188,12 +189,15 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   const [lockingLoadType, setLockingLoadType] = useState<{ value: string; saw?: string } | null>(null);
   const [emptyHandledBy, setEmptyHandledBy] = useState<{ saw?: string } | null>(null);
   const [duplicate, setDuplicate] = useState<{ fieldKey: string; change: FieldSave; mczNumber: string } | null>(null);
+  // A Full Load whose containers are not all on the shipments they are assigned to, before it is one.
+  const [missing, setMissing] = useState<{ fieldKey: string; change: FieldSave; containers: MissingContainer[] } | null>(null);
   const mayAsk = useMayAsk(!!duplicate);
-  // Said when the page is left with the question unanswered: the Master B/L is not saved.
+  const mayAskMissing = useMayAsk(!!missing);
+  // Said when the page is left with a question unanswered: what it asks about is not saved.
   const unanswered = useRef("");
   useEffect(() => {
-    unanswered.current = duplicate ? `${duplicate.mczNumber} already has this ${duplicate.change.label}, so ${duplicate.change.typed} was not saved` : "";
-  }, [duplicate]);
+    unanswered.current = duplicate ? `${duplicate.mczNumber} already has this ${duplicate.change.label}, so ${duplicate.change.typed} was not saved` : missing ? `${missing.change.label} was not saved: the question about the containers was not answered` : "";
+  }, [duplicate, missing]);
   /** The last save of each field: an answer to an older one asks nothing any more. */
   const lastSaved = useRef(new Map<string, FieldSave>());
   /** The saves not answered yet, the oldest first, each with the master job as it showed before it. */
@@ -211,7 +215,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   const cacheKey = ["master-jobs", "one", mj.id];
   const show = (values: (now: MasterJobItem) => Partial<MasterJobItem>) =>
     qc.setQueryData<interfaces.MasterJobDetail>(cacheKey, (old) => old && { ...old, masterJob: { ...old.masterJob, ...values(old.masterJob) } });
-  const save = async (fieldKey: string, change: FieldSave, confirmDuplicateMasterBol = false) => {
+  const save = async (fieldKey: string, change: FieldSave, confirmed: Pick<MasterJobUpdate, "confirmDuplicateMasterBol" | "confirmMissingContainers"> = {}) => {
     // The new value shows at once, as on a shipment, while the save (which also writes every house) runs.
     const sent = { before: qc.getQueryData<interfaces.MasterJobDetail>(cacheKey)?.masterJob ?? mj, data: change.data };
     onTheirWay.current.push(sent);
@@ -222,10 +226,11 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
     await qc.cancelQueries({ queryKey: cacheKey });
     if (lastSaved.current.get(fieldKey) === change) show(() => change.data);
     setDuplicate((asked) => (asked?.fieldKey === fieldKey ? null : asked));
+    setMissing((asked) => (asked?.fieldKey === fieldKey ? null : asked));
     const request: MasterJobUpdate = {
       ...(change.data as MasterJobUpdate),
       ...(change.expected ? { expected: change.expected } : {}),
-      ...(confirmDuplicateMasterBol ? { confirmDuplicateMasterBol } : {}),
+      ...confirmed,
     };
     try {
       await onSave(request);
@@ -248,9 +253,12 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         later.before = { ...later.before, ...undone(later.before, sent.before, sent.data) };
       }
       const other = duplicateMasterBol(e);
+      const containersGone = missingContainers(e);
       if (other && onPage.current) {
         // Held to what the server had when it asked (lib/heldSaves).
         if (lastSaved.current.get(fieldKey) === change) setDuplicate({ fieldKey, change: { ...change, expected: request.expected }, mczNumber: other.mczNumber });
+      } else if (containersGone && onPage.current) {
+        if (lastSaved.current.get(fieldKey) === change) setMissing({ fieldKey, change: { ...change, expected: request.expected }, containers: containersGone });
       }
       else if (lost && saved === null) message.error(`It is not known whether ${change.label} was saved: ${apiErrorMessage(e)}. Check it before you enter it again`);
       // The server's word otherwise: e.g. a save that would change a house the user may not change (lib/shipmentEditRule).
@@ -533,8 +541,29 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         confirmLabel="Save it here too"
         onClose={() => setDuplicate(null)}
         onConfirm={() => {
-          if (duplicate) void save(duplicate.fieldKey, duplicate.change, true);
+          if (duplicate) void save(duplicate.fieldKey, duplicate.change, { confirmDuplicateMasterBol: true });
           setDuplicate(null);
+        }}
+      />
+      <ConfirmModal
+        open={mayAskMissing}
+        title={`${missing?.containers.length === 1 ? "A container is" : `${missing?.containers.length ?? 0} containers are`} not on the shipments`}
+        description={
+          <>
+            <span className="block">On a Full Load the containers are those on its shipments. These are only on the master job, so they would go from it:</span>
+            {missing?.containers.map((c) => (
+              <span key={`${c.containerNumber} ${c.jobNumber}`} className="block mt-1 font-medium text-slate-900">
+                {c.containerNumber} · not on {c.jobNumber}
+              </span>
+            ))}
+            <span className="block mt-2">To keep them, add them on the shipments first.</span>
+          </>
+        }
+        confirmLabel="Make it a Full Load"
+        onClose={() => setMissing(null)}
+        onConfirm={() => {
+          if (missing) void save(missing.fieldKey, missing.change, { confirmMissingContainers: true });
+          setMissing(null);
         }}
       />
     </div>

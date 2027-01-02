@@ -61,8 +61,8 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
   const { customers } = data;
   const partyOf = (c: CustomerToTell): Party => (offersParty(c) ? (parties[c.shipmentId] ?? usualParty(c)) : "customer");
   const mayTick = (c: CustomerToTell) => !tickRefusal(c, partyOf(c));
-  // A row that left the list, can no longer be ticked, was told meanwhile or has other dates now takes its tick with it.
-  const isTicked = (c: CustomerToTell) => mayTick(c) && tickStands(c, ticked.get(c.shipmentId), !!refused.get(c.shipmentId)?.alreadyTold);
+  // A row that left the list, can no longer be ticked, was told meanwhile, has other dates now or someone else to be told takes its tick with it.
+  const isTicked = (c: CustomerToTell) => mayTick(c) && tickStands(c, partyOf(c), ticked.get(c.shipmentId), !!refused.get(c.shipmentId)?.alreadyTold);
   const chosen = customers.filter(isTicked);
   const toTell = customers.filter(isToTell);
   const tickable = toTell.filter(mayTick);
@@ -73,7 +73,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
     setTicked((was) => {
       const next = new Map(was);
       for (const c of rows) {
-        if (on) next.set(c.shipmentId, tickOf(c));
+        if (on) next.set(c.shipmentId, tickOf(c, partyOf(c)));
         else next.delete(c.shipmentId);
       }
       return next;

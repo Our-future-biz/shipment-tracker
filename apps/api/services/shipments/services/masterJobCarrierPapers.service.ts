@@ -78,7 +78,7 @@ class MasterJobCarrierPapersService {
           type: c.type,
           shipmentIds: [...c.shipmentIds],
           parts: parts[i] ?? [],
-          vgm: box?.vgmSent ? { ...box.vgmSent, differs: box.sentDiffers } : null,
+          vgm: box?.vgmSent ? { ...box.vgmSent, differs: box.sentDiffers, nowKg: box.nowKg } : null,
           plannedVgmKg: (number && plan.find((p) => p.containerNumber === number)?.vgmKg) || null,
         };
       }),

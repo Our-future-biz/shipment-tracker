@@ -7,7 +7,7 @@ import { namesOf } from "@/lib/personNames";
 import { masterJobColumns } from "./MasterJobsList";
 
 const names = namesOf([{ email: "eva@firma.cz", displayName: "Eva Malá" }, { email: "adam@firma.cz", displayName: "Zdeněk Adam" }]);
-const columns = masterJobColumns(["TEST Rejdar", "TEST Rejdar Sever"], names);
+const columns = masterJobColumns(["TEST Rejdar", "TEST Rejdar Sever"], names, () => {});
 const column = (key: string) => columns.find((c) => c.key === key)!;
 const job = (over: Partial<MasterJobItem>) => {
   const filled: Record<string | symbol, unknown> = { state: { stage: "booked", reached: 0, of: 0 }, marks: [], containerNumbers: [], houseNumbers: [], ...over };

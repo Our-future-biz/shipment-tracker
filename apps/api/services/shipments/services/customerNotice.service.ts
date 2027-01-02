@@ -52,8 +52,10 @@ class CustomerNoticeService {
     if (party !== "customer" && party !== "consignee") throw APIError.invalidArgument("Say whether the customer or the consignee was told");
     if (party === "consignee" && !shipment.consigneeId) throw APIError.failedPrecondition(`${shipment.jobNumber}: its consignee is not linked to the Customer Database, so the notice can't be recorded as told to them`);
 
-    // Told to the consignee the record says so, also with nobody named.
-    const toldTo = (input.toldTo ?? "").trim() || (party === "consignee" ? shipment.consignee.trim() : "");
+    // With nobody named the record says which company was told: the customer on the shipment may be another one later.
+    const named = (input.toldTo ?? "").trim();
+    const company = party === "consignee" ? shipment.consignee : shipment.customer;
+    const toldTo = named || company.trim().split(/\r?\n/)[0]!.trim().slice(0, 500);
     const subject = (input.subject ?? "").trim();
     const note = (input.note ?? "").trim();
     assertMaxChars(toldTo, 500, "Who was told");
@@ -77,7 +79,7 @@ class CustomerNoticeService {
     const row = input.seenTold === undefined ? await shipmentCustomerNoticeRepository.createForCompany(companyId, notice) : await this.writeUnlessTold(companyId, { ...notice, kind: input.kind }, input.seenTold);
     const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
     if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
-    const logged = await this.logWithCustomer(shipment, party === "consignee" ? shipment.consigneeId : shipment.customerId, input.kind, input.channel, toldTo, datesInMessageOf(dates, input.datesInMessage));
+    const logged = await this.logWithCustomer(shipment, party === "consignee" ? shipment.consigneeId : shipment.customerId, input.kind, input.channel, named || (party === "consignee" ? toldTo : ""), datesInMessageOf(dates, input.datesInMessage));
     return logged ? row : { ...row, notLogged: shipment.jobNumber || "A shipment with no number yet" };
   }
 

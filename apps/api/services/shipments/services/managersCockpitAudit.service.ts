@@ -11,6 +11,7 @@ import {
   historyAsk,
   historyEntries,
   isHistoryKey,
+  masterJobHandOverEntries,
   overrideEntries,
   ownApprovalEntries,
   type AuditEntry,
@@ -21,6 +22,7 @@ import { unlimited, type Limit } from "../lib/readLimiter";
 import { documentTypeLabel } from "../lib/requiredDocuments";
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
+import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
@@ -33,7 +35,7 @@ import { shipmentReleaseRequestRepository } from "../repositories/shipmentReleas
 //
 // Five parts, each read on its own: one that fails takes only its own kinds with it, and the
 // answer names it - the line then shows no figure for them, which is not a zero (D29). Read, that
-// is six statements (the requests are two tables), each bounded by the seven days:
+// is seven statements (the requests are two tables, and the master jobs' hand-overs are read beside the history), each bounded by the seven days:
 //   the history       one read of shipment_audit by (company_id, changed_at), narrowed to the
 //                     fields asked for, the job joined by its key
 //   releases          shipment_release_override by (company_id, created_at)
@@ -117,7 +119,9 @@ async function withOthers(emailOf: Users, ids: readonly string[]): Promise<Users
 
 async function readHistory(companyId: string, since: Date, emailOf: Users, run: Limit, keys: readonly (typeof HISTORY_KEYS)[number][] = HISTORY_KEYS): Promise<PartRead> {
   const { rows, cut } = taken(await run(() => shipmentAuditRepository.changesSince(companyId, since, historyAsk(keys), AUDIT_READ_LIMIT + 1)));
-  return { entries: historyEntries(rows, await withOthers(emailOf, rows.map((r) => r.userId))), cut };
+  const masterJobs = taken(keys.includes("handed_over") ? await run(() => masterJobHistoryRepository.handOversSince(companyId, since, AUDIT_READ_LIMIT + 1)) : []);
+  const names = await withOthers(emailOf, [...rows.map((r) => r.userId), ...masterJobs.rows.flatMap((r) => r.userId ?? [])]);
+  return { entries: [...historyEntries(rows, names), ...masterJobHandOverEntries(masterJobs.rows, names)], cut: cut || masterJobs.cut };
 }
 
 async function readOverrides(companyId: string, since: Date, run: Limit): Promise<PartRead> {

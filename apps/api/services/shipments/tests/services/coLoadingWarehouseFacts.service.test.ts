@@ -30,7 +30,7 @@ const state = (shipmentId: string, more = {}) => ({
   collection: "customer",
   ...more,
 });
-const box = { masterJobId: "mj-1", number: "MSCU6119027", vgmSent: { kg: 4442, by: "Eva", at: "2026-11-26T13:05:00.000Z" }, sentDiffers: true, gateOutAt: null };
+const box = { masterJobId: "mj-1", number: "MSCU6119027", vgmSent: { kg: 4442, by: "Eva", at: "2026-11-26T13:05:00.000Z" }, sentDiffers: true, nowKg: 4500, gateOutAt: null };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -56,7 +56,7 @@ describe("the Warehouse column", () => {
 
 describe("the VGM of a Master Job's boxes", () => {
   it("gives each box with the VGM as sent, and whether it is to be sent again", async () => {
-    expect(await warehouseVgmOf("mj-1")).toEqual({ shown: true, boxes: [{ number: "MSCU6119027", vgmSent: box.vgmSent, sentDiffers: true, gateOutAt: null }] });
+    expect(await warehouseVgmOf("mj-1")).toEqual({ shown: true, boxes: [{ number: "MSCU6119027", vgmSent: box.vgmSent, sentDiffers: true, nowKg: 4500, gateOutAt: null }] });
     expect(warehouse._internalWarehouseBoxes).toHaveBeenCalledWith({ masterJobIds: ["mj-1"] });
   });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { changedLines, handOverValue, historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
+import { changedLines, historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
+import { handOverValue } from "@/lib/personNames";
 
 const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.ShipmentHistoryEntry => ({
   id: "h1",

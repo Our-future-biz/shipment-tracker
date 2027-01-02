@@ -7,6 +7,8 @@ vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipment
 vi.mock("../../../../lib/companyUsers", async (original) => ({ ...(await original<object>()), userEmailOf: async () => "eva@firma.cz" }));
 
 import { db } from "../../db/db";
+import { masterJobChangeTable } from "../../schemas/masterJobChange.schema";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentNoteTable } from "../../schemas/shipmentNote.schema";
@@ -31,6 +33,8 @@ const madeCover = (s: { id: string; companyId: string }, by = JAN, changedAt = n
 const todo = (s: { id: string; companyId: string }, text: string, over: Partial<typeof shipmentNoteTable.$inferInsert> = {}) =>
   db.insert(shipmentNoteTable).values({ companyId: s.companyId, shipmentId: s.id, text, ...over });
 
+const notices = async (companyId: string) => (await coverBellService.forMe(companyId, EVA)).notices;
+
 describe("shipments you now cover", () => {
   it("lists a shipment somebody else made you cover with its open to-dos, until you open its Notes To-Do tab", async () => {
     const s = await newShipment();
@@ -38,17 +42,17 @@ describe("shipments you now cover", () => {
     await todo(s, "Call the depot");
     await todo(s, "Book the truck", { doneAt: new Date() });
     await todo(s, "Old one", { deletedAt: new Date() });
-    expect(await coverBellService.forMe(s.companyId, EVA)).toMatchObject([{ shipmentId: s.id, role: "Holiday Cover", openCount: 1, titles: ["Call the depot"] }]);
+    expect(await notices(s.companyId)).toMatchObject([{ shipmentId: s.id, role: "Holiday Cover", openCount: 1, titles: ["Call the depot"] }]);
     // Another company sees nothing of it.
-    expect(await coverBellService.forMe(randomUUID(), EVA)).toEqual([]);
+    expect(await notices(randomUUID())).toEqual([]);
     await coverBellService.markRead(s.id, s.companyId, EVA);
-    expect(await coverBellService.forMe(s.companyId, EVA)).toEqual([]);
+    expect(await notices(s.companyId)).toEqual([]);
     // Made it again later: listed again, and read again.
     await new Promise((resolve) => setTimeout(resolve, 5));
     await madeCover(s, JAN);
-    expect(await coverBellService.forMe(s.companyId, EVA)).toHaveLength(1);
+    expect(await notices(s.companyId)).toHaveLength(1);
     await coverBellService.markRead(s.id, s.companyId, EVA);
-    expect(await coverBellService.forMe(s.companyId, EVA)).toEqual([]);
+    expect(await notices(s.companyId)).toEqual([]);
   });
 
   it("lists a shipment with nothing open too, and marks a whole hand-over seen, the company's own only", async () => {
@@ -56,12 +60,12 @@ describe("shipments you now cover", () => {
     await madeCover(one);
     const two = await newShipment({ companyId: one.companyId, jobNumber: "CZ00000002" });
     await madeCover(two);
-    expect(await coverBellService.forMe(one.companyId, EVA)).toMatchObject([{ openCount: 0, titles: [] }, { openCount: 0, titles: [] }]);
+    expect(await notices(one.companyId)).toMatchObject([{ openCount: 0, titles: [] }, { openCount: 0, titles: [] }]);
     // Asked from another company, or with an id that is none, nothing is marked and nothing fails.
-    await coverBellService.markAllRead([one.id, two.id], randomUUID(), EVA);
-    expect(await coverBellService.forMe(one.companyId, EVA)).toHaveLength(2);
-    await coverBellService.markAllRead([one.id, two.id, one.id, randomUUID(), "x"], one.companyId, EVA);
-    expect(await coverBellService.forMe(one.companyId, EVA)).toEqual([]);
+    await coverBellService.markAllRead([one.id, two.id], [], randomUUID(), EVA);
+    expect(await notices(one.companyId)).toHaveLength(2);
+    await coverBellService.markAllRead([one.id, two.id, one.id, randomUUID(), "x"], [], one.companyId, EVA);
+    expect(await notices(one.companyId)).toEqual([]);
   });
 
   it("lists nothing for a change you made yourself, a shipment deleted or cancelled, or one you no longer cover", async () => {
@@ -79,11 +83,31 @@ describe("shipments you now cover", () => {
     await madeCover(deleted);
     await todo(deleted, "Deleted with it");
     await db.update(shipmentTable).set({ deletedAt: new Date() }).where(eq(shipmentTable.id, deleted.id));
-    expect(await coverBellService.forMe(own.companyId, EVA)).toEqual([]);
+    expect(await notices(own.companyId)).toEqual([]);
   });
 
   it("refuses the read mark of a shipment of another company", async () => {
     const s = await newShipment();
     await expect(coverBellService.markRead(s.id, randomUUID(), EVA)).rejects.toThrow("Shipment not found");
+  });
+});
+
+describe("master jobs you now cover", () => {
+  it("are listed until the line is opened, only the company's own, and not one deleted", async () => {
+    const companyId = randomUUID();
+    const given = async (n: number, over: Partial<typeof masterJobTable.$inferInsert> = {}) => {
+      const [mj] = await db.insert(masterJobTable).values({ companyId, mczNumber: `MCZ${randomUUID().slice(0, 8)}`, holidayCover: "eva@firma.cz", ...over }).returning();
+      await db.insert(masterJobChangeTable).values({ companyId, masterJobId: mj!.id, userId: JAN, field: "holidayCover", oldValue: null, newValue: "eva@firma.cz", changedAt: new Date(Date.now() - n * 1000) });
+      return mj!;
+    };
+    const [one, two] = [await given(1), await given(2)];
+    await given(3, { deletedAt: new Date() });
+    const listed = async () => (await coverBellService.forMe(companyId, EVA)).masterJobs.map((m) => m.mczNumber);
+    expect(await listed()).toEqual([one.mczNumber, two.mczNumber]);
+    await coverBellService.markAllRead([], [one.id, two.id], randomUUID(), EVA);
+    expect(await listed()).toHaveLength(2);
+    await coverBellService.markAllRead([], [one.id], companyId, EVA);
+    await coverBellService.markAllRead([], [one.id], companyId, EVA);
+    expect(await listed()).toEqual([two.mczNumber]);
   });
 });

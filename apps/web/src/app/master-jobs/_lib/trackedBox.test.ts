@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { differsWords, recordable, replacedDays, replacedFreeTimes, vgmWords, warehouseWarnings, warehouseWords } from "./trackedBox";
+import { beforeVoyage, differsWords, recordable, replacedDays, replacedFreeTimes, vgmWords, warehouseWarnings, warehouseWords } from "./trackedBox";
 
 const w = (over: Partial<interfaces.MasterJobWarehouseBox> = {}): interfaces.MasterJobWarehouseBox => ({
   id: "w1", number: "MSKU1234565", kind: "import", status: "Arrived", gateInAt: "2026-12-20T08:00:00Z", gateOutAt: null, houses: 4, housesDone: 3, vgmSentAt: null, vgmDiffers: false, sealOnPapers: "", sealArrived: "", ...over,
@@ -47,4 +47,13 @@ describe("what a save writes over", () => {
   it("goes to no container without a shipment", () => {
     expect(recordable([box("A", ""), box("B", "", [], [])]).map((b) => b.containerNumber)).toEqual(["A"]);
   });
+});
+
+it("asks about an import's day before its voyage, by the departure, else by 60 days before the arrival", () => {
+  const mj = { actualDeparture: null, estimatedDeparture: null, actualArrival: null, estimatedArrival: null };
+  expect(beforeVoyage("2026-01-10", mj)).toBe("");
+  expect(beforeVoyage("2026-12-01", { ...mj, estimatedDeparture: "2026-12-02" })).toBe("01.12.2026 is before the ETD 02.12.2026");
+  expect(beforeVoyage("2026-12-02", { ...mj, actualDeparture: "2026-12-02" })).toBe("");
+  expect(beforeVoyage("2026-10-31", { ...mj, estimatedArrival: "2026-12-31" })).toBe("31.10.2026 is more than 60 days before the ETA 31.12.2026");
+  expect(beforeVoyage("2026-11-01", { ...mj, estimatedArrival: "2026-12-31" })).toBe("");
 });

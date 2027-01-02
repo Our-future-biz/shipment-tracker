@@ -45,26 +45,31 @@ describe("who is told", () => {
 // Checked on 30 Dec 2026: a tick outlived the notice written meanwhile, and recorded a second one.
 describe("a tick", () => {
   const seen = c({ told, moved: moved("ETA") });
-  const tick = tickOf(seen);
+  const tick = tickOf(seen, "customer");
 
   it("stands while there is the same to tell by the same dates", () => {
-    expect(tickStands(seen, undefined, false)).toBe(false);
-    expect(tickStands({ ...seen }, tick, false)).toBe(true);
+    expect(tickStands(seen, "customer", undefined, false)).toBe(false);
+    expect(tickStands({ ...seen }, "customer", tick, false)).toBe(true);
     // One ticked to be recorded once more, with nothing new to tell, stands too.
     const known = c({ told });
-    expect(tickStands(known, tickOf(known), false)).toBe(true);
+    expect(tickStands(known, "customer", tickOf(known, "customer"), false)).toBe(true);
   });
 
   it("goes once they were told, a date moved or it was rolled", () => {
-    expect(tickStands({ ...seen, moved: [], told: { ...told, id: "n2" } }, tick, false)).toBe(false);
-    expect(tickStands({ ...seen, etaPod: "2027-01-09" }, tick, false)).toBe(false);
-    expect(tickStands({ ...seen, rolled: true }, tick, false)).toBe(false);
+    expect(tickStands({ ...seen, moved: [], told: { ...told, id: "n2" } }, "customer", tick, false)).toBe(false);
+    expect(tickStands({ ...seen, etaPod: "2027-01-09" }, "customer", tick, false)).toBe(false);
+    expect(tickStands({ ...seen, rolled: true }, "customer", tick, false)).toBe(false);
+  });
+
+  it("goes when another company is to be told", () => {
+    expect(tickStands(seen, "consignee", tick, false)).toBe(false);
+    expect(tickStands(seen, "consignee", tick, true)).toBe(false);
   });
 
   it("stays on one refused as told already, by the same dates only, and records what was ticked", () => {
     const already = { ...seen, moved: [], told: { ...told, id: "n2" } };
-    expect(tickStands(already, tick, true)).toBe(true);
-    expect(tickStands({ ...already, etaPod: "2027-01-09" }, tick, true)).toBe(false);
+    expect(tickStands(already, "customer", tick, true)).toBe(true);
+    expect(tickStands({ ...already, etaPod: "2027-01-09" }, "customer", tick, true)).toBe(false);
     expect(toldInput(already, "customer", "n2", tick.kind)).toMatchObject({ kind: "eta_change", seenTold: "n2" });
   });
 });

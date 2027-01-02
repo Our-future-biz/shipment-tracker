@@ -1,10 +1,11 @@
 import type { JobMode } from "@/lib/jobMode";
 import type { interfaces } from "@/lib/api/client";
+import { COLUMN_MAP } from "@/lib/columnConfig";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { freightKindOf } from "@/lib/freightKind";
 import { isPersonField } from "@/lib/personFields";
-import { personShown, type PeopleNames } from "@/lib/personNames";
+import { handOverValue, personShown, type PeopleNames } from "@/lib/personNames";
 import { masterJobFieldLabel } from "./fieldLabels";
 import { kgFromTons } from "./mblWeight";
 
@@ -56,7 +57,10 @@ export function historyValue(field: string, value: string | null, names: JobMode
   if (field === "loadType") return loadTypeLabel(v, names.freightMode);
   if (field === "totalWeightTons") return kgFromTons(v);
   if (field === "freeTime") return v.replace(/\d{4}-\d{2}-\d{2}/g, formatDate);
-  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v) : v;
+  if (field === "handOver") return handOverValue(v, people);
+  // A reference typed as "2027-01-15" is no day.
+  const isDay = COLUMN_MAP.get(field)?.type === "date" || field in MILESTONES;
+  return isDay && /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v) : v;
 }
 
 export interface HistoryRow {

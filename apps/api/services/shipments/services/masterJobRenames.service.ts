@@ -45,7 +45,7 @@ const HOUR_MS = 60 * 60_000;
 const handlers: OutboxHandlers<MasterJobRenameOutboxRecord> = {
   async send(row) {
     const authData = await callAs(row);
-    await invoicing._internalRenameMasterJobContainers({ companyId: row.companyId, masterJobId: row.masterJobId, changeId: row.id, correctedAt: row.createdAt.toISOString(), renames: row.renames }, { authData });
+    await invoicing._internalRenameMasterJobContainers({ masterJobId: row.masterJobId, changeId: row.id, correctedAt: row.createdAt.toISOString(), renames: row.renames }, { authData });
   },
   errorText: (err) => (err instanceof APIError && err.code === ErrCode.Unavailable ? "Invoicing could not be reached" : "The corrected container numbers could not be passed on"),
   // Never given up: a later correction (B to C) sent without this one (A to B) would find no line to correct.
