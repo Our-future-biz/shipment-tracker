@@ -64,6 +64,14 @@ describe("a tick", () => {
   it("goes when another company is to be told", () => {
     expect(tickStands(seen, "consignee", tick, false)).toBe(false);
     expect(tickStands(seen, "consignee", tick, true)).toBe(false);
+    // A colleague put another customer on the shipment: that one was told nothing.
+    expect(tickStands({ ...seen, customer: "Gama" }, "customer", tick, false)).toBe(false);
+    expect(tickStands({ ...seen, customer: "Gama" }, "customer", tick, true)).toBe(false);
+  });
+
+  it("is recorded with the company it was shown for", () => {
+    const agents = c({ customerIsAgent: true, consignee: "Beta" });
+    expect([toldInput(agents, "consignee").shownTo, toldInput(agents, "customer").shownTo]).toEqual(["Beta", "Alfa"]);
   });
 
   it("stays on one refused as told already, by the same dates only, and records what was ticked", () => {
@@ -88,7 +96,7 @@ describe("the row's words", () => {
 
   it("are recorded as the server knows the kind, with the dates shown", () => {
     expect(toldInput(c({ told, etaWarehouse: "2027-01-08", moved: moved("ETA warehouse") }), "consignee", "n1")).toEqual({
-      shipmentId: "s1", kind: "eta_change", party: "consignee", dates: { etaPod: "2027-01-06", etaWarehouse: "2027-01-08", plannedDelivery: null }, seenTold: "n1",
+      shipmentId: "s1", kind: "eta_change", party: "consignee", shownTo: "", dates: { etaPod: "2027-01-06", etaWarehouse: "2027-01-08", plannedDelivery: null }, seenTold: "n1",
     });
   });
 });

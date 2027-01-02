@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { splitWeightWords } from "@/lib/splitWeight";
-import { missingWm, ontoNotes, ontoOptions, splitLines, splitMethodOptions, takenOut, tickedShipments, waitsForSplit, withOwnCost, type MasterInvoiceRow } from "./masterInvoice";
+import { missingWm, onlyCancelled, ontoNotes, ontoOptions, splitLines, splitMethodOptions, takenOut, tickedShipments, waitsForSplit, withOwnCost, type MasterInvoiceRow } from "./masterInvoice";
 
 const rows: MasterInvoiceRow[] = [
   { shipmentId: "a", jobNumber: "CZ1", freightTon: 2.5 },
@@ -39,6 +39,14 @@ describe("which shipments an invoice starts ticked for", () => {
   it("take only an unticked shipment of the box out of the line: a Short-shipped one has its share once it is back", () => {
     expect(takenOut(of, tickedShipments(of, new Map()))).toEqual([]);
     expect(takenOut(of, tickedShipments(of, new Map([["d", false]])))).toEqual(["d"]);
+  });
+});
+
+describe("onlyCancelled", () => {
+  it("is a master job whose every shipment is cancelled, not one with none yet or with one Short-shipped", () => {
+    expect(onlyCancelled([{ cancelled: true }, { cancelled: true }])).toBe(true);
+    expect(onlyCancelled([{ cancelled: true }, { cancelled: false }])).toBe(false);
+    expect(onlyCancelled([])).toBe(false);
   });
 });
 
@@ -82,7 +90,7 @@ describe("what is said before an invoice goes onto a master job's line", () => {
   const notes = (over: Partial<Parameters<typeof ontoNotes>[0]> = {}, asked: Partial<Parameters<typeof ontoNotes>[1]> = {}) =>
     ontoNotes(
       { lines: [line("a")], ontoLineId: "a", choose: false, parts: [part("s1", "600.00"), part("s2", "600.00")], ...over },
-      { total: 1200, currency: "EUR", splitMethod: "wm", excluded: new Set(), words: splitWeightWords(false), jobOf: (id) => id.toUpperCase(), ...asked },
+      { total: 1200, currency: "EUR", splitMethod: "wm", excluded: new Set(), cancelled: new Set(), words: splitWeightWords(false), jobOf: (id) => id.toUpperCase(), ...asked },
     );
 
   it("is nothing when it goes onto its estimate and out to the shipments, or while the line is to be chosen", () => {
@@ -101,6 +109,16 @@ describe("what is said before an invoice goes onto a master job's line", () => {
     expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })] }, { excluded: new Set(["s2"]) })).toEqual([]);
     // Short-shipped: it gets no part and stays out of the line, so nothing is said of it.
     expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })], parts: [part("s2", null, { leftBehind: true })] }).join()).not.toContain("S2 was taken out");
+  });
+
+  it("is that the cost stays on the master job when all its shipments are cancelled, and a billed one keeps its part", () => {
+    const cancelled = new Set(["s1", "s2"]);
+    const STAYS = "stays on the master job: all its shipments are cancelled, and a cancelled one gets no part.";
+    // Taken out of the line by hand or of one container: neither changes anything for a cancelled one.
+    const on = { lines: [line("a", { excludedShipmentIds: ["s2"], containerNumber: "MSKU1234565" })] };
+    expect(notes({ ...on, parts: [part("s1", null), part("s2", null)] }, { cancelled })).toEqual([`1,200.00 EUR of it ${STAYS}`]);
+    expect(notes({ parts: [part("s1", "200.00", { billed: true }), part("s2", null)] }, { cancelled })).toEqual([`1,000.00 EUR of it ${STAYS}`]);
+    expect(notes({ parts: [part("s1", "1200.00"), part("s2", null)] }, { cancelled: new Set(["s2"]) })).toEqual([]);
   });
 
   it("is that a line of one container goes to the shipments in it only", () => {

@@ -13,10 +13,17 @@ describe("a booking added to an existing master job", () => {
   });
 });
 
-describe("an invoice for a master job with no shipments yet", () => {
+describe("an invoice for a master job with no shipments yet, or only cancelled ones", () => {
   it("is read and posted onto the master job; a credit note has nothing there to be deducted from", () => {
-    expect(page).toContain("!!invoiceMcz && (invoiceTicked.size > 0 || (masterEmpty && !creditNote))");
-    expect(page).toContain("(masterTicked.size > 0 || masterEmpty)");
+    expect(page).toContain("!!invoiceMcz && (invoiceTicked.size > 0 || (masterAlone && !creditNote))");
+    expect(page).toContain("(masterTicked.size > 0 || masterAlone)");
+  });
+
+  // Checked on 2 Jan 2027: nothing could be ticked, so a carrier's cancellation fee could not be read onto it.
+  it("is kept in the cancelled ones' documents, and goes by its lines only when one of them names their B/L", () => {
+    expect(page).toContain("const masterAlone = masterEmpty || masterCancelled;");
+    expect(page).toContain("for (const shipmentId of masterCancelled ? invoiceRows.map((r) => r.shipmentId) : masterTicked)");
+    expect(page).toMatch(/const placesALine = !masterCancelled \|\| creditNote \|\| lineMatches\.some/);
   });
 });
 

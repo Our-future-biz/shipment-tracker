@@ -547,16 +547,16 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
       />
       <ConfirmModal
         open={mayAskMissing}
-        title={`${missing?.containers.length === 1 ? "A container is" : `${missing?.containers.length ?? 0} containers are`} not on the shipments`}
+        title="A container was taken off a shipment"
         description={
           <>
-            <span className="block">On a Full Load the containers are those on its shipments. These are only on the master job, so they would go from it:</span>
+            <span className="block">On a Full Load the containers are those on its shipments. These were taken off one of them: they stay on the master job through its other shipments, but no longer belong to this one:</span>
             {missing?.containers.map((c) => (
               <span key={`${c.containerNumber} ${c.jobNumber}`} className="block mt-1 font-medium text-slate-900">
                 {c.containerNumber} · not on {c.jobNumber}
               </span>
             ))}
-            <span className="block mt-2">To keep them, add them on the shipments first.</span>
+            <span className="block mt-2">To keep them together, add the container on that shipment first.</span>
           </>
         }
         confirmLabel="Make it a Full Load"

@@ -73,14 +73,14 @@ const byText = (a: string, b: string) => a.localeCompare(b);
 /** A day typed in a range: as it is shown, or without the zeros (1.1.2027). */
 const RANGE_FORMATS = ["DD.MM.YYYY", ...SHORT_DATE_FORMATS];
 
-/** The Shipments grid's title and width for a field; one only the master job has takes `ownTitle`. */
+/** The Shipments grid's title and width for a field; `ownTitle` for one only the master job has, or whose name here is another. */
 const asShipments = (key: string, ownTitle?: string) => {
   const col = COLUMN_MAP.get(key);
-  return { title: col?.title ?? ownTitle ?? key, width: col?.width ?? 140 };
+  return { title: ownTitle ?? col?.title ?? key, width: col?.width ?? 140 };
 };
 
 interface ColumnOptions {
-  /** The title of a field the shipments do not have (as MBL Details names it). */
+  /** The title of a field the shipments do not have, or call otherwise (as MBL Details names it). */
   title?: string;
   /** Not shown until picked under Columns. */
   hidden?: boolean;

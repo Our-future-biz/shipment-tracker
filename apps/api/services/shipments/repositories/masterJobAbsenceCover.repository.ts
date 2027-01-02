@@ -27,19 +27,19 @@ class MasterJobAbsenceCoverRepository {
     return rows.map((r) => r.companyId);
   }
 
-  // The company's master jobs somebody still works on: with a shipment that is active (not invoiced, not cancelled), or with none yet.
+  // The company's master jobs somebody still works on: those not Done (lib/masterJobState) - with a shipment neither invoiced nor cancelled, with cancelled ones only, or with none yet.
   private async activeIds(companyId: string, where: SQL | undefined): Promise<string[]> {
     const rows = await db
       .select({
         id: m.id,
-        shipments: sql<number>`count(${s.id})::int`,
+        going: sql<number>`count(${s.id}) FILTER (WHERE ${s.status} IS DISTINCT FROM ${CANCELLED_STATUS})::int`,
         active: sql<number>`count(${s.id}) FILTER (WHERE ${s.invoicingStatus} IS DISTINCT FROM ${INVOICED_STATUS} AND ${s.status} IS DISTINCT FROM ${CANCELLED_STATUS})::int`,
       })
       .from(m)
       .leftJoin(s, and(eq(s.masterJobId, m.id), eq(s.companyId, companyId), isNull(s.deletedAt)))
       .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), where))
       .groupBy(m.id);
-    return rows.filter((r) => r.shipments === 0 || r.active > 0).map((r) => r.id);
+    return rows.filter((r) => r.going === 0 || r.active > 0).map((r) => r.id);
   }
 
   /** The company's master jobs the app set a cover on. */

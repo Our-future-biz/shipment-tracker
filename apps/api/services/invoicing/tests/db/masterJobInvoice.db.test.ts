@@ -167,6 +167,25 @@ describe("an invoice read for a master job", () => {
     expect((await db.select().from(m).where(eq(m.masterJobId, mj))).map((l) => l.excludedShipmentIds)).toEqual([[b]]);
   });
 
+  it("stays on the master job when all its shipments are cancelled, and is shared once one is back", async () => {
+    const of = (cancelled: boolean) => ({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1, cancelled }, { shipmentId: b, jobNumber: "CZ00000002", freightTon: 1, cancelled: true }], byChargeableWeight: false });
+    houses.mockResolvedValue(of(true));
+    await addLine({ excludedShipmentIds: [b] });
+    const asked = await post({ dryRun: true });
+    expect(asked.parts.map((p) => [p.amount, p.billed])).toEqual([[null, false], [null, false]]);
+    const done = await post();
+    expect(done.supplierInvoiceId).toBeTruthy();
+    expect(await lines()).toEqual([["1000.00", "1200.00", "MSC-77"]]);
+    // The one taken out by hand stays out, for when it is not cancelled any more.
+    expect((await db.select().from(m).where(eq(m.masterJobId, mj))).map((l) => l.excludedShipmentIds)).toEqual([[b]]);
+    await masterJobCostService.process(company, mj).catch(() => undefined);
+    expect([await rowsOf(a), await rowsOf(b)]).toEqual([[], []]);
+    houses.mockResolvedValue(of(false));
+    await masterJobCostService.process(company, mj);
+    expect((await rowsOf(a)).map((r) => r[1])).toEqual(["1200.00"]);
+    expect(await rowsOf(b)).toEqual([]);
+  });
+
   it("says Trucking keeps the cost only when it is this invoice's own, not another line's", async () => {
     await addLine();
     await addLine({ category: "road_freight", vendor: "Haulier", realAmount: "90.00" });

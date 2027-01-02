@@ -39,7 +39,10 @@ describe("the steps of the page", () => {
 
   // The jump waited for the choice of rows, also once the list or another master job was open, and then said a row was hidden (MJ31-0565).
   it("drop a date's jump once another master job, or the list, is open", () => {
-    expect(view).toMatch(/if \(pendingJump\.on !== openId\) return setPendingJump\(null\);\s*if \(!hasTabs \|\| shownTab !== "mbl"/);
+    // One clicked in the list waits for its master job alone: left before it was read, it is dropped as well.
+    expect(view).toMatch(
+      /if \(!openId && pendingJump\.arriving\) return;[\s\S]{0,200}?if \(pendingJump\.on !== openId\) return setPendingJump\(null\);[\s\S]{0,200}?if \(pendingJump\.arriving\) return setPendingJump\(\{ \.\.\.pendingJump, arriving: false \}\);\s*if \(!hasTabs \|\| shownTab !== "mbl"/,
+    );
   });
 
   // Written over the guard's marker, or for the tab already open, the address left a step too many in the history (MJ31-2737, 2738, 0476).

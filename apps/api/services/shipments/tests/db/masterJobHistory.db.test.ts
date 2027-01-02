@@ -19,6 +19,7 @@ vi.mock("~encore/clients", () => ({
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
 import { db } from "../../db/db";
+import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { NoteChangedMeanwhile } from "../../repositories/coLoadingLog.repository";
 import { masterJobAbsenceCoverRepository } from "../../repositories/masterJobAbsenceCover.repository";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
@@ -156,6 +157,22 @@ describe("a master job's history", () => {
       ["holidayCover", "jan@test.cz", null, null],
       ["holidayCover", null, "jan@test.cz", null],
     ]);
+  });
+
+  it("sets the cover where only cancelled shipments are linked - its booking still runs - and not on one that is Done", async () => {
+    const companyId = randomUUID();
+    const make = async (of: { status?: string; invoicingStatus?: string }[]) => {
+      const mj = await masterJobRepository.createWithMczNumber(companyId, "", { personInCharge: "eva@test.cz" });
+      for (const over of of) await db.insert(shipmentTable).values({ companyId, jobNumber: `CZ${randomUUID().slice(0, 8)}`, masterJobId: mj.id, ...over });
+      return mj.id;
+    };
+    const cancelled = await make([{ status: CANCELLED_STATUS }]);
+    const done = await make([{ invoicingStatus: "Invoiced" }, { status: CANCELLED_STATUS }]);
+    const cover = { absenceId: randomUUID(), absentUserId: USER, absentEmail: "eva@test.cz", absentName: "Eva", coverEmail: "jan@test.cz", fromDate: "2026-12-28", toDate: "2026-12-31" };
+    expect(await masterJobAbsenceCoverRepository.setFor(companyId, cover as never)).toBe(1);
+    const covered = await masterJobAbsenceCoverRepository.coveredOf(companyId);
+    expect(covered.map((c) => [c.id, c.holidayCover, c.active])).toEqual([[cancelled, "jan@test.cz", true]]);
+    expect(covered.some((c) => c.id === done)).toBe(false);
   });
 });
 

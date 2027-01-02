@@ -22,6 +22,14 @@ export function withReleasesApart<F extends Field>(fields: readonly F[], shipmen
   });
 }
 
+/** What the carrier's release does at the warehouse: of a Direct MBL, which has no House B/L, it is the release. Must match the warehouse's B/L line (api warehouse services/releaseLines). */
+export const carrierReleaseHint = (houseBolType: string | null | undefined): string =>
+  `Recorded on the master job. ${
+    (houseBolType ?? "").trim().toUpperCase() === "DIRECT MBL"
+      ? "On a Direct MBL it releases this shipment at the warehouse too: there is no House B/L."
+      : "It does not release this shipment at the warehouse: its own release does."
+  }`;
+
 /** What the carrier released, as its row says it: "Delivery order 12.12.2026 · Telex release 10.12.2026". */
 export function carrierReleaseText(release: interfaces.CarrierRelease | null | undefined): string {
   if (!release) return "";

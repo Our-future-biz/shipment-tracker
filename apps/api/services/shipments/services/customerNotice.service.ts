@@ -28,6 +28,8 @@ export interface CustomerNoticeInput {
   datesInMessage?: (keyof NoticeDates)[];
   /** Who was told: the customer, or - for an overseas agent's shipment - its consignee (Council Outlay 17, D19). Left out: the customer. */
   party?: string;
+  /** The company's name as the page showed it: another one on the shipment by now was told nothing. Left out: not asked. */
+  shownTo?: string;
   /** The notice the person was shown as telling the same already, "" for none: another one by now refuses it. Left out: nothing is asked. */
   seenTold?: string;
 }
@@ -55,6 +57,9 @@ class CustomerNoticeService {
     // With nobody named the record says which company was told: the customer on the shipment may be another one later.
     const named = (input.toldTo ?? "").trim();
     const company = party === "consignee" ? shipment.consignee : shipment.customer;
+    if (input.shownTo !== undefined && input.shownTo.trim() !== company.trim()) {
+      throw APIError.failedPrecondition(`${shipment.jobNumber}: its ${party} is ${company.trim() || "empty"} now, not ${input.shownTo.trim() || "empty"}. Look at who is to be told first`);
+    }
     const toldTo = named || company.trim().split(/\r?\n/)[0]!.trim().slice(0, 500);
     const subject = (input.subject ?? "").trim();
     const note = (input.note ?? "").trim();

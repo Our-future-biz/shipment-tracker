@@ -34,9 +34,11 @@ export interface Tick {
   kind: NoticeKindValue;
   toTell: boolean;
   party: Party;
+  company: string;
   dates: string;
 }
-export const tickOf = (c: CustomerToTell, party: Party): Tick => ({ kind: kindToTell(c), toTell: isToTell(c), party, dates: JSON.stringify(datesOf(c)) });
+const companyOf = (c: CustomerToTell, party: Party): string => (party === "consignee" ? c.consignee : c.customer);
+export const tickOf = (c: CustomerToTell, party: Party): Tick => ({ kind: kindToTell(c), toTell: isToTell(c), party, company: companyOf(c, party), dates: JSON.stringify(datesOf(c)) });
 
 /**
  * Whether a tick still says what was ticked: gone once the customer was told meanwhile, a date changed or another one is to
@@ -45,12 +47,12 @@ export const tickOf = (c: CustomerToTell, party: Party): Tick => ({ kind: kindTo
 export function tickStands(c: CustomerToTell, party: Party, tick: Tick | undefined, again: boolean): boolean {
   if (!tick) return false;
   const now = tickOf(c, party);
-  return tick.party === party && tick.dates === now.dates && (again || (tick.kind === now.kind && tick.toTell === now.toTell));
+  return tick.party === party && tick.company === now.company && tick.dates === now.dates && (again || (tick.kind === now.kind && tick.toTell === now.toTell));
 }
 
 /** Why the row can't be ticked, or null. */
 export function tickRefusal(c: CustomerToTell, party: Party): string | null {
-  if (!(party === "consignee" ? c.consignee : c.customer)) return "No customer on the shipment";
+  if (!companyOf(c, party)) return "No customer on the shipment";
   return missingDateOf(kindToTell(c), datesOf(c));
 }
 
@@ -73,6 +75,7 @@ export const toldInput = (c: CustomerToTell, party: Party, seenTold = "", kind =
   shipmentId: c.shipmentId,
   kind: recordedKind(kind),
   party,
+  shownTo: companyOf(c, party),
   dates: { etaPod: c.etaPod, etaWarehouse: c.etaWarehouse, plannedDelivery: c.plannedDelivery },
   seenTold,
 });

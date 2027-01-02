@@ -24,6 +24,9 @@ export interface MasterInvoiceRow {
 export const tickedShipments = (rows: readonly { shipmentId: string; cancelled: boolean; leftBehind?: boolean }[], chosen: ReadonlyMap<string, boolean>): Set<string> =>
   new Set(rows.filter((r) => chosen.get(r.shipmentId) ?? !(r.cancelled || r.leftBehind)).map((r) => r.shipmentId));
 
+/** Every shipment of the master job is cancelled: none shares an invoice for the whole of it, so its cost stays on the master job. */
+export const onlyCancelled = (rows: readonly { cancelled: boolean }[]): boolean => rows.length > 0 && rows.every((r) => r.cancelled);
+
 /**
  * The shipments an invoice for the whole master job takes out of its line: the unticked ones. Not a cancelled or a
  * Short-shipped one, which gets no part anyway: taken out, it would stay out once it is back in the box.
@@ -76,7 +79,7 @@ const leftCents = (total: number, parts: Parts) => Math.round(total * 100) - par
 /** What posting the invoice changes on the master job, or leaves, that isn't seen from the shipments' parts. */
 export function ontoNotes(
   { lines, ontoLineId, choose, parts }: Result,
-  asked: { total: number; currency: string; splitMethod: SplitMethod; excluded: ReadonlySet<string>; words: SplitWeightWords; jobOf: (shipmentId: string) => string },
+  asked: { total: number; currency: string; splitMethod: SplitMethod; excluded: ReadonlySet<string>; cancelled: ReadonlySet<string>; words: SplitWeightWords; jobOf: (shipmentId: string) => string },
 ): string[] {
   if (choose) return [];
   const onto = lines.find((l) => l.id === ontoLineId);
@@ -85,17 +88,19 @@ export function ontoNotes(
   if (onto && onto.splitMethod !== asked.splitMethod) {
     notes.push(`The line was split ${onto.splitMethod === "wm" ? asked.words.by : "per shipment"}: it is split ${asked.splitMethod === "wm" ? asked.words.by : "per shipment"} from now on.`);
   }
-  if (onto?.containerNumber) notes.push(`The line is a cost of container ${onto.containerNumber}: only the shipments in it get a part.`);
-  // A Short-shipped one stays as it is on the line: it gets no part.
+  const nobody = onlyCancelled(parts.map((p) => ({ cancelled: asked.cancelled.has(p.shipmentId) })));
+  if (onto?.containerNumber && !nobody) notes.push(`The line is a cost of container ${onto.containerNumber}: only the shipments in it get a part.`);
+  // A cancelled or Short-shipped one stays as it is on the line: it gets no part.
   const behind = new Set(parts.filter((p) => p.leftBehind).map((p) => p.shipmentId));
-  const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id) && !behind.has(id));
+  const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id) && !behind.has(id) && !asked.cancelled.has(id));
   if (backIn.length > 0) notes.push(`${backIn.map(asked.jobOf).join(", ")} ${backIn.length === 1 ? "was" : "were"} taken out of the line's split on the master job. Ticked here, ${backIn.length === 1 ? "it gets" : "they get"} a part again.`);
   if (onto && !onto.inSplit) {
     notes.push("The line is out of the split, so the cost stays on the master job and no shipment gets a part. To share it out, tick In split on the master job's Costs.");
   } else {
     const left = leftCents(asked.total, parts);
     // With no shipment on the master job the whole cost waits there, which the page says by itself.
-    if (left > 0 && parts.length > 0) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it goes to no shipment: a billed shipment keeps what it was billed with, and one with this cost from Trucking gets no part.`);
+    if (left > 0 && nobody) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it stays on the master job: all its shipments are cancelled, and a cancelled one gets no part.`);
+    else if (left > 0 && parts.length > 0) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it goes to no shipment: a billed shipment keeps what it was billed with, and one with this cost from Trucking gets no part.`);
     if (left < 0) notes.push(`The shipments come to ${sum((-left / 100).toFixed(2), asked.currency)} more than the invoice: the billed ones keep what they were billed with.`);
   }
   const open = lines.filter((l) => l.id !== ontoLineId && l.real === null && l.est !== null);

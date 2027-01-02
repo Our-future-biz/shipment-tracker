@@ -24,6 +24,8 @@ export interface ToldCustomer {
   shipmentId: string;
   kind: string;
   party: string;
+  /** The company's name as shown. */
+  shownTo?: string;
   dates: NoticeDates;
   /** The notice telling the same already that the person was shown, "" for none. */
   seenTold: string;

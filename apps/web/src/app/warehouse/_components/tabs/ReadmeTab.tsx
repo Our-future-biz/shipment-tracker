@@ -279,7 +279,8 @@ export function ReadmeTab() {
           </li>
           <li>
             <b>B/L / release order</b> of an import position linked to a shipment is not ticked by hand either: it follows the shipment, and is OK once the
-            originals, the telex release or the delivery order is recorded in Shipments.
+            originals, the telex release or the delivery order is recorded in Shipments - for a Direct MBL, which has no House B/L, also once the
+            carrier&apos;s release is recorded on its Master Job.
           </li>
           <li>
             An open damage / short / over exception is resolved by the record&apos;s Shipment Owner or a manager. An import position that carries a container

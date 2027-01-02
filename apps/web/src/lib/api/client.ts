@@ -17804,6 +17804,11 @@ export namespace controllers {
         party: string
 
         /**
+         * That company's name as the page showed it: with another one on the shipment by now nothing is recorded. Left out: not asked.
+         */
+        shownTo?: string
+
+        /**
          * The dates they were told (YYYY-MM-DD, null for none), as the page showed them.
          */
         dates: {

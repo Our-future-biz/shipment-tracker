@@ -15,7 +15,7 @@ import { gateMovementTable, type GateReleaseLine } from "../schemas/gateMovement
 
 export const BL_GATE = "B/L / release order";
 
-/** Why the B/L line of a linked import record is not ticked by hand. Must match BL_FROM_SHIPMENT on the web (gate-log/_lib/steps.ts). */
+/** Why the B/L line of a linked import record is not ticked by hand. */
 export const BL_FROM_SHIPMENT =
   "The B/L line of a record linked to a shipment follows the shipment — record the originals, the telex release or the delivery order in Shipments, or for a Direct MBL on its Master Job (Refresh from shipment reads it now)";
 

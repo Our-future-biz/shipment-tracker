@@ -184,6 +184,8 @@ export function MasterJobsView() {
     if (!openId && pendingJump.arriving) return;
     // Another master job by now, or the list: the date clicked is not there.
     if (pendingJump.on !== openId) return setPendingJump(null);
+    // It is here: left again before it is read, the jump does not wait for the next time it is opened.
+    if (pendingJump.arriving) return setPendingJump({ ...pendingJump, arriving: false });
     if (!hasTabs || shownTab !== "mbl" || !cardsSettled) return;
     const hidden = jumpToDateRow(pendingJump.target);
     if (hidden) message.info(hidden);

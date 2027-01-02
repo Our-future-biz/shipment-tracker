@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carrierReleaseText, withReleasesApart } from "./carrierRelease";
+import { carrierReleaseHint, carrierReleaseText, withReleasesApart } from "./carrierRelease";
 
 const FIELDS = [
   { key: "masterBolType", label: "Master BoL Type" },
@@ -24,5 +24,10 @@ describe("the two releases of a shipment on a master job", () => {
     expect(carrierReleaseText({ ...NONE, deliveryOrderDate: "2026-12-12", telexReleaseReceivedDate: "2026-12-10" })).toBe("Delivery order 12.12.2026 · Telex release 10.12.2026");
     expect(carrierReleaseText(NONE)).toBe("None recorded on the master job");
     expect(carrierReleaseText(null)).toBe("");
+  });
+
+  it("say whether the carrier's release lets the cargo go at the warehouse: on a Direct MBL alone", () => {
+    expect(carrierReleaseHint("Direct MBL")).toContain("it releases this shipment at the warehouse too");
+    for (const type of ["OBL", "SWB", "", null]) expect(carrierReleaseHint(type)).toContain("It does not release this shipment");
   });
 });

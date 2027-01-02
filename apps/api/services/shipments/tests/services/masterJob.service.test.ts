@@ -439,6 +439,15 @@ describe("a save that writes onto the houses", () => {
     vi.mocked(shipmentService.mayChangeDetails).mockResolvedValue(true);
     await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user)).resolves.toBeUndefined();
   });
+
+  it("asks those in its box alone for what is said of the box - with none in it, every shipment still decides", async () => {
+    const every = "every shipment of the master job";
+    vi.mocked(shipmentRepository.findByMasterJobId).mockClear();
+    vi.mocked(shipmentService.mayChangeDetails).mockResolvedValueOnce(true);
+    await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user, [{ jobNumber: "CZ1" } as never])).resolves.toBeUndefined();
+    expect(shipmentRepository.findByMasterJobId).not.toHaveBeenCalled();
+    await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user, [])).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining(every) });
+  });
 });
 
 describe("the master job's own Person in Charge and Holiday Cover", () => {

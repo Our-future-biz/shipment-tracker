@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
+import { APIError } from "encore.dev/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { world, EVA } = vi.hoisted(() => ({
@@ -41,6 +42,7 @@ import { shipmentCustomerNoticeTable } from "../../schemas/shipmentCustomerNotic
 import { shipmentTrackingEventTable as events } from "../../schemas/shipmentTrackingEvent.schema";
 import { masterJobService } from "../../services/masterJob.service";
 import { masterJobCustomersService } from "../../services/masterJobCustomers.service";
+import { masterJobDocumentService } from "../../services/masterJobDocument.service";
 import { masterJobReadingService } from "../../services/masterJobReading.service";
 import { masterJobScheduleService } from "../../services/masterJobSchedule.service";
 import { trackingBellService } from "../../services/trackingBell.service";
@@ -102,6 +104,17 @@ describe("customers to tell", () => {
     world.customersDown = true;
     const unread = await masterJobCustomersService.toTell(mj.id, companyId);
     expect([unread.partiesRead, unread.customers[0]!.customerIsAgent]).toEqual([false, false]);
+  });
+
+  it("records nothing for a company that is no longer the one on the shipment, and holds up no other", async () => {
+    const { companyId, mj, a, b } = await setUp();
+    await db.update(shipmentTable).set({ customer: "Gama" }).where(eq(shipmentTable.id, a.id));
+    const answer = await masterJobCustomersService.record(mj.id, companyId, EVA, {
+      channel: "email",
+      told: [told(a.id, { shownTo: "Customer CZLCL00000001" }), told(b.id, { shownTo: "Customer CZLCL00000002" })],
+    });
+    expect(answer).toMatchObject({ recorded: 1, notRecorded: [{ jobNumber: "CZLCL00000001", why: expect.stringContaining("its customer is Gama now"), alreadyTold: "" }] });
+    expect((await toTell(mj.id, companyId)).map((c) => c.told?.toldTo ?? null)).toEqual([null, "Customer CZLCL00000002"]);
   });
 
   it("records several at once; one told the same already holds up no other, and is recorded once that was seen", async () => {
@@ -198,6 +211,25 @@ describe("a carrier's notice for the whole master job", () => {
     await expect(masterJobReadingService.keep(mj.id, me, { extracted, keys }, NOW)).rejects.toMatchObject({ code: "aborted" });
     await expect(masterJobReadingService.preview(mj.id, { ...me, companyID: randomUUID() }, extracted, NOW)).rejects.toMatchObject({ code: "not_found" });
     expect(await history(mj.id, companyId)).toContainEqual(["estimatedArrival", "2027-02-08"]);
+  });
+
+  it("keeps the file when the dates can't be saved, and says so; the file alone is kept with nothing ticked", async () => {
+    const { mj, me } = await setUp();
+    const file = { fileName: "notice.pdf", fileType: "application/pdf", contentBase64: "JVBERg==" };
+    vi.spyOn(masterJobDocumentService, "list").mockResolvedValue([]);
+    const filed = vi.spyOn(masterJobDocumentService, "create").mockResolvedValue({} as never);
+    const refused = vi.spyOn(masterJobService, "update").mockRejectedValue(APIError.failedPrecondition("the service is closed"));
+    const keys = (await masterJobReadingService.preview(mj.id, me, extracted, NOW)).items.filter((i) => i.group === "date").map((i) => i.key);
+    await expect(masterJobReadingService.keep(mj.id, me, { extracted, keys, file }, NOW)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "notice.pdf is in Documents, but not everything you ticked was saved: the service is closed",
+    });
+    // Without a file there is nothing in Documents to speak of.
+    await expect(masterJobReadingService.keep(mj.id, me, { extracted, keys }, NOW)).rejects.toMatchObject({ message: "the service is closed" });
+    expect(await masterJobReadingService.keep(mj.id, me, { extracted, keys: [], file }, NOW)).toEqual({ kept: 0, datesMoved: false });
+    expect(filed).toHaveBeenCalledTimes(2);
+    expect(refused).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
   });
 
   it("ticks nothing of a notice about other containers", async () => {

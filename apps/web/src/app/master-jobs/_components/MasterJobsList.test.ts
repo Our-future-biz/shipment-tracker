@@ -21,6 +21,12 @@ const sorted = (key: string, jobs: Partial<MasterJobItem>[]) => {
 };
 
 describe("the master jobs list's columns", () => {
+  // Passed to the column, but the Shipments grid's own name won: the list went on saying "Originals Received".
+  it("name the carrier's release as MBL Details does, and the shared fields as the Shipments grid", () => {
+    const titles = ["originalsReceivedDate", "telexReleaseReceivedDate", "deliveryOrderDate", "vessel", "equipment"].map((key) => column(key).title);
+    expect(titles).toEqual(["Carrier's Originals Received", "Carrier's Telex Release", "Carrier's Delivery Order", "Vessel", "Equipment"]);
+  });
+
   it("find a master job by the number it had before its Load Type (MJ30-0146)", () => {
     const found = rowSearch(columns);
     const consol = job({ mczNumber: "MCZCONSOL00000007" });

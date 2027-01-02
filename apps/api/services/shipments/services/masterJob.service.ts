@@ -1571,13 +1571,14 @@ class MasterJobService {
   /**
    * Refuses, naming those in the way, a person who may not change the details of every house of the master job: for what
    * stands for all of them (D21), also where the save itself writes nothing on one of them. `inBox`: only those in its box
-   * decide, for what is said of the box alone.
+   * decide, for what is said of the box alone - with none in it, all of them do.
    */
   async assertMayChangeEveryHouse(id: string, companyId: string, editor: MasterJobEditor, inBox?: readonly ShipmentRecord[]): Promise<void> {
     if (isDetailsManager(editor.role)) return;
-    const refused = await this.housesNotTheirs(inBox ?? (await shipmentRepository.findByMasterJobId(id, companyId)), editor);
+    const ofBox = !!inBox?.length;
+    const refused = await this.housesNotTheirs(ofBox ? inBox : await shipmentRepository.findByMasterJobId(id, companyId), editor);
     if (refused.length > 0) {
-      throw APIError.permissionDenied(`${onlyTheirs(refused)}, and this is for a person who can change every shipment ${inBox ? "in its box" : "of the master job"}`);
+      throw APIError.permissionDenied(`${onlyTheirs(refused)}, and this is for a person who can change every shipment ${ofBox ? "in its box" : "of the master job"}`);
     }
   }
 

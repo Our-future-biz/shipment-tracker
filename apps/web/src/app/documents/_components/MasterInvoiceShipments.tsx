@@ -3,7 +3,7 @@
 import { Alert, Checkbox, Radio } from "antd";
 import type { interfaces } from "@/lib/api/client";
 import { splitWeightWords } from "@/lib/splitWeight";
-import { missingWm, splitMethodOptions, withOwnCost, type MasterInvoiceRow, type SplitMethod } from "../_lib/masterInvoice";
+import { missingWm, onlyCancelled, splitMethodOptions, withOwnCost, type MasterInvoiceRow, type SplitMethod } from "../_lib/masterInvoice";
 import { EMPTY, HINT, LABEL_TEXT, TD, TD_TOTAL, TH } from "@/styles/ui";
 
 const costText = (c: interfaces.CostSplitExisting) => `${c.realAmount} ${c.realCurrency}${c.invoiceNumber ? ` · ${c.invoiceNumber}` : ""}`;
@@ -34,7 +34,7 @@ interface MasterInvoiceShipmentsProps {
   parts?: Record<string, string | null>;
   /** An invoice for the whole master job: what each shipment gets once the split is processed, and what it has already. */
   onMasterJob?: readonly interfaces.MasterJobInvoicePart[];
-  /** With no shipment yet, the cost goes onto the master job itself. */
+  /** With no shipment yet, or only cancelled ones, the cost goes onto the master job itself. */
   costStays?: boolean;
   /** Its shipments are being read. */
   loading?: boolean;
@@ -201,6 +201,9 @@ export function MasterInvoiceShipments({
         )}
       </div>
 
+      {costStays && !onMasterJob && onlyCancelled(rows) && (
+        <p className={`mt-1.5 mb-0 ${HINT}`}>All shipments of this master job are cancelled. The cost goes onto the master job, and none of them gets a part; one whose House B/L a line names still takes that line.</p>
+      )}
       {noWm.length > 0 && (
         <Alert
           className="mt-3"
